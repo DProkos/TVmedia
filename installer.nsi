@@ -1,12 +1,12 @@
-; TVmedia installer (NSIS 3). Build: makensis installer.nsi
+﻿; TVmedia installer (NSIS 3). Build: makensis installer.nsi
 ; Περιμένει το build\pyi-dist\TVmedia.exe (βλ. README).
 
 Unicode true
 !include "MUI2.nsh"
 
 !define APP_NAME "TVmedia"
-!define APP_VERSION "1.1.0"
-!define APP_PUBLISHER "Διονύσης Προκός"
+!define APP_VERSION "1.2.0"
+!define APP_PUBLISHER "Dionysis Prokos"
 !define APP_EXE "TVmedia.exe"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
 
@@ -31,10 +31,10 @@ VIAddVersionKey "LegalCopyright" "${APP_PUBLISHER}"
 !define MUI_ABORTWARNING
 
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
-!define MUI_FINISHPAGE_RUN_TEXT "Εκκίνηση του ${APP_NAME}"
+!define MUI_FINISHPAGE_RUN_TEXT "$(RunText)"
 ; Το "show readme" της τελικής σελίδας χρησιμοποιείται για την επέκταση browser.
 !define MUI_FINISHPAGE_SHOWREADME ""
-!define MUI_FINISHPAGE_SHOWREADME_TEXT "Εγκατάσταση της επέκτασης στο Chrome"
+!define MUI_FINISHPAGE_SHOWREADME_TEXT "$(ExtensionText)"
 !define MUI_FINISHPAGE_SHOWREADME_FUNCTION InstallChromeExtension
 
 !insertmacro MUI_PAGE_WELCOME
@@ -45,7 +45,20 @@ VIAddVersionKey "LegalCopyright" "${APP_PUBLISHER}"
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 
+; Η πρώτη γλώσσα είναι η προεπιλογή· το NSIS διαλέγει μόνο του ελληνικά σε ελληνικά Windows.
+!insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "Greek"
+
+LangString RunText ${LANG_ENGLISH} "Launch ${APP_NAME}"
+LangString RunText ${LANG_GREEK} "Εκκίνηση του ${APP_NAME}"
+LangString ExtensionText ${LANG_ENGLISH} "Install the Chrome extension"
+LangString ExtensionText ${LANG_GREEK} "Εγκατάσταση της επέκτασης στο Chrome"
+LangString UninstallShortcut ${LANG_ENGLISH} "Uninstall ${APP_NAME}"
+LangString UninstallShortcut ${LANG_GREEK} "Απεγκατάσταση ${APP_NAME}"
+LangString ChromeMissing ${LANG_ENGLISH} "Google Chrome was not found.$\r$\n$\r$\nYou can install the extension later from ${APP_NAME} (the 'Install in Chrome/Edge' button)."
+LangString ChromeMissing ${LANG_GREEK} "Δεν βρέθηκε εγκατεστημένο Google Chrome.$\r$\n$\r$\nΜπορείς να εγκαταστήσεις την επέκταση αργότερα από το ${APP_NAME} (κουμπί 'Εγκατάσταση στο Chrome/Edge')."
+LangString ChromeSteps ${LANG_ENGLISH} "The extension folder and Chrome's extensions page are now open.$\r$\n$\r$\n1) Turn on 'Developer mode' (top right).$\r$\n2) Click 'Load unpacked'.$\r$\n3) Select the folder:$\r$\n    $INSTDIR\extension"
+LangString ChromeSteps ${LANG_GREEK} "Άνοιξαν ο φάκελος της επέκτασης και η σελίδα επεκτάσεων του Chrome.$\r$\n$\r$\n1) Ενεργοποίησε το 'Developer mode' (πάνω δεξιά).$\r$\n2) Πάτα 'Load unpacked'.$\r$\n3) Διάλεξε τον φάκελο:$\r$\n    $INSTDIR\extension"
 
 Section "Install"
   ; Αν τρέχει ήδη (αναβάθμιση), το κλείνουμε ώστε να αντικατασταθεί το exe.
@@ -57,6 +70,7 @@ Section "Install"
   File "logo.ico"
   File "logo.png"
   File "README.md"
+  File "README.el.md"
 
   RMDir /r "$INSTDIR\extension"
   SetOutPath "$INSTDIR\extension"
@@ -65,7 +79,7 @@ Section "Install"
 
   CreateDirectory "$SMPROGRAMS\${APP_NAME}"
   CreateShortcut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\logo.ico"
-  CreateShortcut "$SMPROGRAMS\${APP_NAME}\Απεγκατάσταση ${APP_NAME}.lnk" "$INSTDIR\Uninstall.exe"
+  CreateShortcut "$SMPROGRAMS\${APP_NAME}\$(UninstallShortcut).lnk" "$INSTDIR\Uninstall.exe"
   CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\logo.ico"
 
   WriteUninstaller "$INSTDIR\Uninstall.exe"
@@ -87,12 +101,12 @@ Function InstallChromeExtension
   StrCmp $0 "" 0 found
   ReadRegStr $0 HKLM "Software\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe" ""
   StrCmp $0 "" 0 found
-  MessageBox MB_ICONEXCLAMATION "Δεν βρέθηκε εγκατεστημένο Google Chrome.$\r$\n$\r$\nΜπορείς να εγκαταστήσεις την επέκταση αργότερα από το ${APP_NAME} (κουμπί 'Εγκατάσταση στο Chrome/Edge')."
+  MessageBox MB_ICONEXCLAMATION "$(ChromeMissing)"
   Return
   found:
   ExecShell "open" "$INSTDIR\extension"
   Exec '"$0" "chrome://extensions/"'
-  MessageBox MB_ICONINFORMATION "Άνοιξαν ο φάκελος της επέκτασης και η σελίδα επεκτάσεων του Chrome.$\r$\n$\r$\n1) Ενεργοποίησε το 'Developer mode' (πάνω δεξιά).$\r$\n2) Πάτα 'Load unpacked'.$\r$\n3) Διάλεξε τον φάκελο:$\r$\n    $INSTDIR\extension"
+  MessageBox MB_ICONINFORMATION "$(ChromeSteps)"
 FunctionEnd
 
 Section "Uninstall"
@@ -109,6 +123,7 @@ Section "Uninstall"
   Delete "$INSTDIR\logo.ico"
   Delete "$INSTDIR\logo.png"
   Delete "$INSTDIR\README.md"
+  Delete "$INSTDIR\README.el.md"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir /r "$INSTDIR\extension"
   RMDir "$INSTDIR"

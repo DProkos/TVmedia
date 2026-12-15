@@ -5,6 +5,18 @@ const statusEl = document.getElementById("status");
 const manualInput = document.getElementById("manual-url");
 const manualBtn = document.getElementById("manual-play");
 
+// Αν ο Chrome τρέχει ακόμα παλιά έκδοση (χωρίς _locales), το getMessage δίνει "",
+// οπότε η προειδοποίηση ενημέρωσης χρειάζεται δικό της κείμενο.
+const FALLBACK = {
+  outdated: "Click ↻ on TVmedia in the extensions page. / Πάτα ↻ στο TVmedia στη σελίδα επεκτάσεων.",
+  openExtensions: "Extensions / Επεκτάσεις",
+};
+const msg = (key) => chrome.i18n.getMessage(key) || FALLBACK[key] || key;
+
+document.documentElement.lang = chrome.i18n.getUILanguage().startsWith("el") ? "el" : "en";
+manualInput.placeholder = msg("placeholder");
+manualBtn.textContent = msg("play");
+
 function shortLabel(url) {
   try {
     const parsed = new URL(url);
@@ -17,7 +29,7 @@ function shortLabel(url) {
 
 async function sendToTV(url, button) {
   button.disabled = true;
-  statusEl.textContent = "Αποστολή στο TVmedia...";
+  statusEl.textContent = msg("sending");
   try {
     const resp = await fetch(TVMEDIA_ENDPOINT, {
       method: "POST",
@@ -26,14 +38,14 @@ async function sendToTV(url, button) {
     });
     const data = await resp.json().catch(() => ({}));
     if (resp.ok) {
-      statusEl.textContent = "✓ Στάλθηκε! Δες το TVmedia στον υπολογιστή σου.";
+      statusEl.textContent = msg("sent");
     } else if (data.error === "busy") {
-      statusEl.textContent = "Το TVmedia στέλνει ήδη ένα βίντεο — περίμενε λίγο και ξαναπάτα.";
+      statusEl.textContent = msg("busy");
     } else {
-      statusEl.textContent = "Το TVmedia απάντησε με σφάλμα (μη έγκυρο link;).";
+      statusEl.textContent = msg("appError");
     }
   } catch {
-    statusEl.textContent = "Δεν βρέθηκε το TVmedia. Άνοιξέ το πρώτα στον υπολογιστή σου.";
+    statusEl.textContent = msg("appNotFound");
   } finally {
     button.disabled = false;
   }
@@ -46,7 +58,7 @@ async function copyToClipboard(url, button) {
     button.textContent = "✓";
     setTimeout(() => (button.textContent = old), 1200);
   } catch {
-    statusEl.textContent = "Δεν έγινε αντιγραφή.";
+    statusEl.textContent = msg("copyFailed");
   }
 }
 
@@ -55,8 +67,7 @@ function renderLinks(links) {
   if (links.length === 0) {
     const empty = document.createElement("div");
     empty.className = "empty";
-    empty.append("Δεν βρέθηκαν video links σε αυτή τη σελίδα.", document.createElement("br"),
-      "Πάτα Play στο βίντεο και ξανάνοιξε την επέκταση, ή επικόλλησε link από κάτω.");
+    empty.append(msg("emptyLine1"), document.createElement("br"), msg("emptyLine2"));
     linksDiv.appendChild(empty);
     return;
   }
@@ -73,13 +84,13 @@ function renderLinks(links) {
     row.className = "row";
 
     const playBtn = document.createElement("button");
-    playBtn.textContent = "▶ Play στην TV";
+    playBtn.textContent = msg("playOnTv");
     playBtn.addEventListener("click", () => sendToTV(url, playBtn));
 
     const copyBtn = document.createElement("button");
     copyBtn.className = "secondary";
-    copyBtn.textContent = "📋 Αντιγραφή";
-    copyBtn.title = "Αντιγραφή του link";
+    copyBtn.textContent = msg("copy");
+    copyBtn.title = msg("copyTitle");
     copyBtn.addEventListener("click", () => copyToClipboard(url, copyBtn));
 
     row.append(playBtn, copyBtn);
@@ -91,7 +102,7 @@ function renderLinks(links) {
 function playManual() {
   const url = manualInput.value.trim();
   if (!/^https?:\/\//i.test(url)) {
-    statusEl.textContent = "Βάλε ένα link που ξεκινά με http:// ή https://";
+    statusEl.textContent = msg("badUrl");
     return;
   }
   sendToTV(url, manualBtn);
@@ -135,15 +146,15 @@ async function loadLinks(tabId) {
   return [...new Set([...stored, ...scanned])];
 }
 
-const EXPECTED_VERSION = "1.2.0";
+const EXPECTED_VERSION = "1.3.0";
 
 function checkExtensionVersion() {
   if (chrome.runtime.getManifest().version === EXPECTED_VERSION) return;
   const warn = document.createElement("div");
   warn.className = "warn";
-  warn.append("Η επέκταση δεν έχει ενημερωθεί πλήρως. Πάτα ↻ στο TVmedia στη σελίδα επεκτάσεων.");
+  warn.append(msg("outdated"));
   const btn = document.createElement("button");
-  btn.textContent = "Άνοιγμα σελίδας επεκτάσεων";
+  btn.textContent = msg("openExtensions");
   btn.addEventListener("click", () => chrome.tabs.create({ url: "chrome://extensions/?id=" + chrome.runtime.id }));
   warn.appendChild(btn);
   document.body.insertBefore(warn, linksDiv);

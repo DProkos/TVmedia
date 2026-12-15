@@ -1,112 +1,121 @@
 # TVmedia
 
-Στέλνει ένα link βίντεο (m3u8 / mp4) από τον υπολογιστή στο **VLC της Android TV** με ένα κλικ, μέσω ADB.
+**English** | [Ελληνικά](README.el.md)
 
-Μαζί του υπάρχει μια επέκταση για Chrome/Edge. Η επέκταση εντοπίζει αυτόματα τα βίντεο της σελίδας που βλέπεις και τα στέλνει στην τηλεόραση, χωρίς ψάξιμο στο DevTools.
+Send a video link (m3u8 / mp4) from your computer to **VLC on your Android TV** with one click, over ADB.
 
-## Πώς δουλεύει
+It comes with a Chrome/Edge extension. The extension automatically finds the videos on the page you're watching and sends them to the TV, so you don't have to dig through DevTools.
 
-1. Βρίσκει μόνο του τις Android TV στο τοπικό δίκτυο (μέσω mDNS).
-2. Συνδέεται στην τηλεόραση με ADB μέσω Wi-Fi/Ethernet.
-3. Αν λείπει το VLC από την τηλεόραση, το κατεβάζει από το επίσημο `get.videolan.org` και το εγκαθιστά.
-4. Ανοίγει το VLC της τηλεόρασης με το link. Είναι ακριβώς σαν να το έκανες με το τηλεχειριστήριο.
+The app, the extension and the installer are available in **English and Greek**.
 
-Το adb είναι ενσωματωμένο στο πρόγραμμα, οπότε δεν χρειάζεται να εγκαταστήσεις τίποτα άλλο στον υπολογιστή.
+## How it works
 
-## Τι χρειάζεσαι
+1. Finds the Android TVs on your local network automatically (via mDNS).
+2. Connects to the TV with ADB over Wi-Fi/Ethernet.
+3. If VLC is missing on the TV, downloads it from the official `get.videolan.org` and installs it.
+4. Opens the link in the TV's VLC, just as if you had done it with the remote.
+
+adb is bundled with the app, so you don't need to install anything else on your computer.
+
+## Requirements
 
 - Windows 10/11
-- Android TV / Google TV στο **ίδιο δίκτυο** με τον υπολογιστή
-- **Network debugging** ενεργό στην τηλεόραση (βλ. παρακάτω)
+- Android TV / Google TV on the **same network** as your computer
+- **Network debugging** enabled on the TV (see below)
 
-## Εγκατάσταση
+## Installation
 
-1. Κατέβασε τον `TVmedia-Setup-x.y.z.exe` από τα [Releases](../../releases).
-2. Τρέξε τον. Δεν χρειάζεται δικαιώματα διαχειριστή, γιατί εγκαθίσταται στο `%LOCALAPPDATA%\Programs\TVmedia`.
-3. Στο τέλος, άφησε τσεκαρισμένο το **"Εγκατάσταση της επέκτασης στο Chrome"** και ακολούθησε τα 3 βήματα που θα εμφανιστούν.
+1. Download `TVmedia-Setup-x.y.z.exe` from [Releases](../../releases).
+2. Run it. It doesn't need admin rights, because it installs to `%LOCALAPPDATA%\Programs\TVmedia`.
+3. On the last page, leave **"Install the Chrome extension"** checked and follow the 3 steps shown.
 
-Η απεγκατάσταση γίνεται από τις **Ρυθμίσεις → Εφαρμογές** των Windows ή από το μενού Έναρξη.
+To uninstall, use Windows **Settings → Apps** or the Start menu.
 
-## Ρύθμιση τηλεόρασης (μία φορά)
+## TV setup (once)
 
-1. **Ρυθμίσεις → Προτιμήσεις συσκευής → Σχετικά**. Πάτα 7 φορές το **Build** μέχρι να εμφανιστεί το μήνυμα "Είστε πλέον προγραμματιστής".
-2. **Ρυθμίσεις → Προτιμήσεις συσκευής → Επιλογές προγραμματιστή**. Ενεργοποίησε το **USB debugging** και, αν υπάρχει, το **Network debugging** ή **Wireless debugging**.
-3. Την πρώτη φορά που θα πατήσεις Play, η τηλεόραση θα δείξει το μήνυμα **"Allow USB debugging?"**. Τσέκαρε το "Always allow from this computer" και πάτα **OK**.
+1. **Settings → Device Preferences → About**. Press **Build** 7 times until you see "You are now a developer".
+2. **Settings → Device Preferences → Developer options**. Turn on **USB debugging** and, if available, **Network debugging** or **Wireless debugging**.
+3. The first time you press Play, the TV will ask **"Allow USB debugging?"**. Check "Always allow from this computer" and press **OK**.
 
-## Χρήση
+## Usage
 
-1. Άνοιξε το **TVmedia**. Η τηλεόραση εμφανίζεται μόνη της στη λίστα.
-2. Βάλε το link του βίντεο: γράψ' το, πάτα **📋 Επικόλληση** ή στείλ' το από την επέκταση.
-3. Πάτα **▶ Play στο VLC** ή Enter. Με το **⏹ Stop** σταματάει το VLC στην τηλεόραση.
+1. Open **TVmedia**. Your TV shows up in the list automatically.
+2. Add the video link: type it, press **📋 Paste**, or send it from the extension.
+3. Press **▶ Play on VLC** or Enter. **⏹ Stop** stops VLC on the TV.
 
-Το πρόγραμμα θυμάται την τελευταία τηλεόραση. Αν αλλάξει η IP της (π.χ. μετά από restart), τη βρίσκει μόνο του.
+The app remembers your last TV. If the TV's IP changes (e.g. after a restart), the app finds it again automatically.
 
-### Επέκταση browser
+**Language:** the app starts in your Windows language. You can switch it from the **Language / Γλώσσα** menu; the change applies right away, without a restart. The extension follows your browser's language.
 
-1. Στο πρόγραμμα πάτα **🧩 Εγκατάσταση στο Chrome** (ή Edge).
-2. Στη σελίδα επεκτάσεων ενεργοποίησε το **Developer mode**, πάτα **Load unpacked** και διάλεξε τον φάκελο `extension`.
-3. Βάλε να παίξει ένα βίντεο στη σελίδα και πάτα το εικονίδιο του TVmedia. Το νούμερο πάνω στο εικονίδιο δείχνει πόσα βίντεο βρέθηκαν.
-4. **▶ Play στην TV** για να παίξει, **📋 Αντιγραφή** για να πάρεις το link.
+### Browser extension
 
-Το TVmedia πρέπει να είναι ανοιχτό για να δουλέψει η επέκταση. Η επέκταση επικοινωνεί μόνο με το `127.0.0.1:8765` και το πρόγραμμα δέχεται αιτήματα μόνο από την επέκταση, όχι από ιστοσελίδες.
+1. In the app, press **🧩 Install in Chrome** (or Edge).
+2. On the extensions page, turn on **Developer mode**, click **Load unpacked** and select the `extension` folder.
+3. Start playing a video on the page and click the TVmedia icon. The number on the icon shows how many videos were found.
+4. **▶ Play on TV** plays it; **📋 Copy** copies the link.
 
-## Αντιμετώπιση προβλημάτων
+TVmedia must be running for the extension to work. The extension only talks to `127.0.0.1:8765`, and the app only accepts requests from the extension, not from websites.
 
-| Πρόβλημα | Λύση |
+## Troubleshooting
+
+| Problem | Fix |
 |---|---|
-| "Η τηλεόραση δεν απαντά στο δίκτυο" | Η τηλεόραση είναι σε αναμονή ή άλλαξε IP. Άναψέ την και πάτα **🔄 Ανανέωση**. |
-| Κάνει ping αλλά δεν συνδέεται | Η υπηρεσία ADB της τηλεόρασης έχει κολλήσει. Κλείσε και ξανάνοιξε το USB/Network debugging, ή βγάλε την τηλεόραση από την πρίζα για 10 δευτερόλεπτα. |
-| "Χρειάζεται αποδοχή στην τηλεόραση" | Κοίτα την οθόνη της τηλεόρασης και πάτα **OK** στο "Allow USB debugging". |
-| Η επέκταση δεν δείχνει βίντεο | Πάτα Play στο βίντεο της σελίδας και ξανάνοιξε την επέκταση. Αν βγάζει κίτρινη προειδοποίηση, πάτα ↻ στο TVmedia στη σελίδα επεκτάσεων. |
-| "Δεν βρέθηκε το TVmedia" (στην επέκταση) | Άνοιξε το TVmedia. |
-| Το VLC ανοίγει αλλά δεν παίζει | Μερικά links λήγουν ή δουλεύουν μόνο μέσα στη σελίδα (headers/cookies). Δοκίμασε άλλο link από τη λίστα, συνήθως το `.m3u8`. |
+| "The TV is not responding on the network" | The TV is in standby or its IP changed. Turn it on and press **🔄 Refresh**. |
+| Ping works but it won't connect | The TV's ADB service is stuck. Turn USB/Network debugging off and on again, or unplug the TV for 10 seconds. |
+| "Approval needed on the TV" | Look at the TV screen and press **OK** on "Allow USB debugging". |
+| The extension shows no videos | Play the video on the page and reopen the extension. If you see a yellow warning, click ↻ on TVmedia in the extensions page. |
+| "TVmedia not found" (in the extension) | Open TVmedia. |
+| VLC opens but doesn't play | Some links expire or only work inside the page (headers/cookies). Try another link from the list, usually the `.m3u8`. |
 
-Όλα τα βήματα και τα μηνύματα σφάλματος φαίνονται στο πλαίσιο **Λεπτομέρειες** του προγράμματος.
+Every step and error message is shown in the app's **Details** box.
 
-## Για developers
+## For developers
 
-### Δομή
+### Structure
 
 ```
-app.py              Το πρόγραμμα (Tkinter)
-extension/          Επέκταση Chrome/Edge (Manifest V3)
-platform-tools/     Ενσωματωμένο adb (adb.exe + AdbWinApi.dll + AdbWinUsbApi.dll)
-logo.ico, logo.png  Εικονίδια
-make_icon.py        Δημιουργία εικονιδίων
+app.py              The app (Tkinter)
+i18n.py             App texts (Greek / English)
+extension/          Chrome/Edge extension (Manifest V3, texts in _locales/)
+platform-tools/     Bundled adb (adb.exe + AdbWinApi.dll + AdbWinUsbApi.dll)
+logo.ico, logo.png  Icons
+make_icon.py        Icon generator
 installer.nsi       NSIS installer
 ```
 
-### Τρέξιμο από τον κώδικα
+### Run from source
 
 ```
 pip install -r requirements.txt
 python app.py
 ```
 
-### Build του exe
+### Build the exe
 
-Με PyInstaller (`pip install pyinstaller`):
+With PyInstaller (`pip install pyinstaller`):
 
 ```
 python -m PyInstaller --noconfirm --onefile --windowed --name TVmedia --icon "%CD%\logo.ico" --add-data "%CD%\platform-tools;platform-tools" --collect-submodules zeroconf --distpath build\pyi-dist --workpath build\pyi-work --specpath build app.py
 ```
 
-Το exe βγαίνει στο `build\pyi-dist\TVmedia.exe`. Διαβάζει τα εικονίδια και την επέκταση από τον φάκελο όπου βρίσκεται.
+The exe is written to `build\pyi-dist\TVmedia.exe`. It loads the icons and the extension from the folder it's in. adb is embedded in the exe and copied to `%LOCALAPPDATA%\TVmedia\platform-tools` on first run.
 
-### Build του installer
+### Build the installer
 
-Με [NSIS 3](https://nsis.sourceforge.io/), αφού γίνει πρώτα το build του exe:
+With [NSIS 3](https://nsis.sourceforge.io/), after building the exe:
 
 ```
 "C:\Program Files (x86)\NSIS\makensis.exe" installer.nsi
 ```
 
-Ο installer βγαίνει στο `build\TVmedia-Setup-<έκδοση>.exe`. Όταν βγάζεις νέα έκδοση, άλλαξε τον αριθμό της στο `APP_VERSION` του `app.py` και του `installer.nsi`. Η επέκταση έχει δική της έκδοση. Αν την αλλάξεις, άλλαξέ τη και στα δύο σημεία: στο `extension/manifest.json` και στο `EXPECTED_VERSION` του `extension/popup.js`. Το adb είναι μέσα στο exe, και στην πρώτη εκκίνηση αντιγράφεται στο `%LOCALAPPDATA%\TVmedia\platform-tools`.
+The installer is written to `build\TVmedia-Setup-<version>.exe`.
 
-Οι ρυθμίσεις (π.χ. τελευταία τηλεόραση) αποθηκεύονται στο `%APPDATA%\TVmedia\config.json`.
+For a new release, update `APP_VERSION` in both `app.py` and `installer.nsi`. The extension has its own version. If you change it, update it in both places: `extension/manifest.json` and `EXPECTED_VERSION` in `extension/popup.js`.
 
-## Άδειες
+Settings (e.g. last TV, language) are stored in `%APPDATA%\TVmedia\config.json`.
 
-Το `adb` είναι μέρος των Android SDK Platform-Tools της Google. Οι άδειές του βρίσκονται στο `platform-tools/NOTICE.txt`. Το VLC για Android κατεβαίνει από το επίσημο site του VideoLAN.
+## Licenses
 
-Δημιουργός: Διονύσης Προκός
+`adb` is part of Google's Android SDK Platform-Tools; its licenses are in `platform-tools/NOTICE.txt`. VLC for Android is downloaded from VideoLAN's official site.
+
+Author: Dionysis Prokos

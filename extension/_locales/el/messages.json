@@ -1,0 +1,20 @@
+{
+  "extName": { "message": "TVmedia - Play στην Android TV" },
+  "extDescription": { "message": "Εντοπίζει video links (m3u8/mp4) στη σελίδα και τα στέλνει στο TVmedia για αναπαραγωγή στην Android TV." },
+  "sending": { "message": "Αποστολή στο TVmedia..." },
+  "sent": { "message": "✓ Στάλθηκε! Δες το TVmedia στον υπολογιστή σου." },
+  "busy": { "message": "Το TVmedia στέλνει ήδη ένα βίντεο — περίμενε λίγο και ξαναπάτα." },
+  "appError": { "message": "Το TVmedia απάντησε με σφάλμα (μη έγκυρο link;)." },
+  "appNotFound": { "message": "Δεν βρέθηκε το TVmedia. Άνοιξέ το πρώτα στον υπολογιστή σου." },
+  "copyFailed": { "message": "Δεν έγινε αντιγραφή." },
+  "emptyLine1": { "message": "Δεν βρέθηκαν video links σε αυτή τη σελίδα." },
+  "emptyLine2": { "message": "Πάτα Play στο βίντεο και ξανάνοιξε την επέκταση, ή επικόλλησε link από κάτω." },
+  "playOnTv": { "message": "▶ Play στην TV" },
+  "copy": { "message": "📋 Αντιγραφή" },
+  "copyTitle": { "message": "Αντιγραφή του link" },
+  "badUrl": { "message": "Βάλε ένα link που ξεκινά με http:// ή https://" },
+  "placeholder": { "message": "Επικόλλησε link βίντεο (Ctrl+V)..." },
+  "play": { "message": "▶ Play" },
+  "outdated": { "message": "Η επέκταση δεν έχει ενημερωθεί πλήρως. Πάτα ↻ στο TVmedia στη σελίδα επεκτάσεων." },
+  "openExtensions": { "message": "Άνοιγμα σελίδας επεκτάσεων" }
+}

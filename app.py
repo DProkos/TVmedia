@@ -26,22 +26,14 @@ from tkinter import ttk, messagebox
 
 import pychromecast
 
+from i18n import LANGUAGES, get_language, set_language, system_language, t
+
 APP_NAME = "TVmedia"
-APP_VERSION = "1.1.0"
-APP_AUTHOR = "Διονύσης Προκός"
+APP_VERSION = "1.2.0"
 
 VLC_PACKAGE_ACTIVITY = "org.videolan.vlc/org.videolan.vlc.gui.video.VideoPlayerActivity"
 VLC_PACKAGE_NAME = "org.videolan.vlc"
 DEFAULT_ADB_PORT = 5555
-ADB_AUTH_HINT = (
-    "Η τηλεόραση χρειάζεται μία αποδοχή: κοίτα την οθόνη της TV και πάτα "
-    "'OK/Αποδοχή' στο μήνυμα 'Allow USB debugging'. Περιμένω λίγο μήπως το αποδεχτείς..."
-)
-TV_UNREACHABLE_HINT = (
-    "Έλεγξε ότι η TV είναι αναμμένη (όχι σε αναμονή), πάτα 'Ανανέωση' μήπως άλλαξε IP, "
-    "και ότι το Network/Wireless debugging είναι ενεργό. Αν δεν φτιάξει, βγάλε την TV "
-    "από την πρίζα για 10 δευτερόλεπτα."
-)
 
 # Επίσημο, σταθερό mirror του VideoLAN που πάντα δείχνει στην τελευταία έκδοση
 # του VLC για Android (αρχεία με SHA256 checksums για επαλήθευση ακεραιότητας).
@@ -173,7 +165,7 @@ def run_adb(args: list[str], timeout: float) -> tuple[int, str]:
     """Τρέχει μια εντολή adb. Επιστρέφει (exit code, output)· -1 αν δεν έτρεξε καθόλου."""
     adb = find_adb()
     if adb is None:
-        return -1, "Δεν βρέθηκε το 'adb'."
+        return -1, t("adb_not_found")
     try:
         result = subprocess.run(
             [adb, *args],
@@ -185,9 +177,9 @@ def run_adb(args: list[str], timeout: float) -> tuple[int, str]:
             creationflags=NO_WINDOW,
         )
     except FileNotFoundError:
-        return -1, "Δεν βρέθηκε το 'adb'."
+        return -1, t("adb_not_found")
     except subprocess.TimeoutExpired:
-        return -1, f"Η εντολή 'adb {args[0] if args else ''}' δεν απάντησε σε {timeout:g} δευτερόλεπτα."
+        return -1, t("adb_timeout", cmd=args[0] if args else "", seconds=timeout)
     except Exception as exc:
         return -1, str(exc)
     return result.returncode, ((result.stdout or "") + (result.stderr or "")).strip()
@@ -266,7 +258,7 @@ def find_vlc_apk_url(abi: str) -> str:
     pattern = re.compile(rf'href="(VLC-Android-[\d.]+-{re.escape(abi)}\.apk)"')
     match = pattern.search(html)
     if not match:
-        raise RuntimeError(f"Δεν βρέθηκε APK για αρχιτεκτονική '{abi}' στο {VLC_ANDROID_INDEX_URL}")
+        raise RuntimeError(t("apk_not_found", abi=abi, url=VLC_ANDROID_INDEX_URL))
     return VLC_ANDROID_INDEX_URL + match.group(1)
 
 
@@ -291,7 +283,7 @@ def download_vlc_apk(url: str, attempts: int = 3, on_progress=None) -> str:
             last_error = exc
     if last_error is not None:
         shutil.rmtree(tmp_dir, ignore_errors=True)
-        raise RuntimeError(f"Αποτυχία λήψης APK μετά από {attempts} προσπάθειες: {last_error}")
+        raise RuntimeError(t("apk_download_failed", attempts=attempts, error=last_error))
 
     try:
         with urllib.request.urlopen(url + ".sha256", timeout=15) as resp:
@@ -302,7 +294,7 @@ def download_vlc_apk(url: str, attempts: int = 3, on_progress=None) -> str:
                 digest.update(chunk)
         if digest.hexdigest().lower() != expected:
             shutil.rmtree(tmp_dir, ignore_errors=True)
-            raise RuntimeError("Το SHA256 checksum του APK δεν ταιριάζει — πιθανό corrupted download.")
+            raise RuntimeError(t("apk_checksum"))
     except urllib.error.URLError:
         pass  # δεν βρέθηκε αρχείο checksum· συνεχίζουμε χωρίς επαλήθευση
 
@@ -393,8 +385,7 @@ def _make_control_handler(app: "CastApp"):
 class CastApp:
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title(f"{APP_NAME} - VLC στην Android TV")
-        self.root.geometry("580x640")
+        self.root.geometry("580x660")
         self.root.minsize(480, 560)
 
         try:
@@ -407,6 +398,8 @@ class CastApp:
         self.ui_queue: queue.Queue = queue.Queue()
         self.control_server: http.server.ThreadingHTTPServer | None = None
         self.busy = threading.Event()
+        self.discovering = False
+        self.language_var = tk.StringVar(value=get_language())
 
         self._build_menu()
         self._build_ui()
@@ -428,7 +421,8 @@ class CastApp:
         self.ui(self._log_detail, message)
 
     def status(self, message: str):
-        self.ui(self.status_var.set, message)
+        # Μέσω lambda ώστε να πιάνει το τρέχον status_var ακόμα κι αν άλλαξε γλώσσα.
+        self.ui(lambda: self.status_var.set(message))
 
     def progress(self, percent: float):
         self.ui(self._set_progress, percent)
@@ -440,7 +434,7 @@ class CastApp:
                 try:
                     func()
                 except Exception as exc:
-                    self._log_detail(f"Εσωτερικό σφάλμα: {exc}")
+                    self._log_detail(t("internal_error", error=exc))
         except queue.Empty:
             pass
         self.root.after(100, self._drain_ui_queue)
@@ -448,14 +442,54 @@ class CastApp:
     # ---------- UI ----------
     def _build_menu(self):
         menubar = tk.Menu(self.root)
+        language_menu = tk.Menu(menubar, tearoff=0)
+        for code, name in LANGUAGES.items():
+            language_menu.add_radiobutton(
+                label=name, value=code, variable=self.language_var, command=self._change_language
+            )
+        menubar.add_cascade(label="Language / Γλώσσα", menu=language_menu)
         help_menu = tk.Menu(menubar, tearoff=0)
-        help_menu.add_command(label="Σχετικά...", command=self.show_about)
-        menubar.add_cascade(label="Βοήθεια", menu=help_menu)
+        help_menu.add_command(label=t("menu_about"), command=self.show_about)
+        menubar.add_cascade(label=t("menu_help"), menu=help_menu)
         self.root.config(menu=menubar)
+
+    def _change_language(self):
+        language = self.language_var.get()
+        if language == get_language():
+            return
+        set_language(language)
+        update_config(language=language)
+
+        url = self.url_entry.get()
+        address = self.adb_address_entry.get()
+        log = self.details_text.get("1.0", "end-1c")
+        selection = self.device_list.curselection()
+
+        for widget in self.root.winfo_children():
+            widget.destroy()
+        self._build_menu()
+        self._build_ui()
+
+        self.url_entry.insert(0, url)
+        self._set_address(address)
+        self.details_text.configure(state="normal")
+        self.details_text.insert("1.0", log + "\n" if log else "")
+        self.details_text.see("end")
+        self.details_text.configure(state="disabled")
+        for label in self.devices:
+            self.device_list.insert(tk.END, label)
+        if selection:
+            self.device_list.selection_set(selection[0])
+        self._set_busy(self.busy.is_set())
+        if self.discovering:
+            self.refresh_btn.state(["disabled"])
+            self.status_var.set(t("searching_tvs"))
+        else:
+            self.status_var.set(t("ready"))
 
     def show_about(self):
         dialog = tk.Toplevel(self.root)
-        dialog.title(f"Σχετικά με το {APP_NAME}")
+        dialog.title(t("about_title", app=APP_NAME))
         dialog.resizable(False, False)
         dialog.transient(self.root)
         try:
@@ -472,15 +506,10 @@ class CastApp:
             pass
 
         ttk.Label(dialog, text=APP_NAME, font=("Segoe UI", 14, "bold")).pack()
-        ttk.Label(dialog, text=f"Έκδοση {APP_VERSION}").pack(pady=(0, 10))
-        ttk.Label(dialog, text=f"Δημιουργός: {APP_AUTHOR}").pack()
-        ttk.Label(
-            dialog,
-            text="Αναπαραγωγή video links στο VLC της Android TV μέσω ADB.",
-            wraplength=280,
-            justify="center",
-        ).pack(pady=(8, 16), padx=20)
-        ttk.Button(dialog, text="Κλείσιμο", command=dialog.destroy).pack(pady=(0, 18))
+        ttk.Label(dialog, text=t("about_version", version=APP_VERSION)).pack(pady=(0, 10))
+        ttk.Label(dialog, text=t("about_author")).pack()
+        ttk.Label(dialog, text=t("about_desc"), wraplength=280, justify="center").pack(pady=(8, 16), padx=20)
+        ttk.Button(dialog, text=t("close"), command=dialog.destroy).pack(pady=(0, 18))
 
         dialog.update_idletasks()
         x = self.root.winfo_rootx() + (self.root.winfo_width() - dialog.winfo_width()) // 2
@@ -489,24 +518,25 @@ class CastApp:
         dialog.grab_set()
 
     def _build_ui(self):
+        self.root.title(t("window_title", app=APP_NAME))
         pad = {"padx": 10, "pady": 6}
 
         url_frame = ttk.Frame(self.root)
         url_frame.pack(fill="x", **pad)
-        ttk.Label(url_frame, text="Link βίντεο (Enter για Play):").pack(anchor="w")
+        ttk.Label(url_frame, text=t("url_label")).pack(anchor="w")
         url_row = ttk.Frame(url_frame)
         url_row.pack(fill="x", pady=(2, 0))
         self.url_entry = ttk.Entry(url_row)
         self.url_entry.pack(side="left", fill="x", expand=True)
         self.url_entry.bind("<Return>", lambda e: self.play_via_vlc())
-        ttk.Button(url_row, text="📋 Επικόλληση", command=self.paste_url).pack(side="left", padx=(6, 0))
+        ttk.Button(url_row, text=t("paste_btn"), command=self.paste_url).pack(side="left", padx=(6, 0))
 
         devices_frame = ttk.Frame(self.root)
         devices_frame.pack(fill="both", expand=True, **pad)
         header_row = ttk.Frame(devices_frame)
         header_row.pack(fill="x")
-        ttk.Label(header_row, text="Τηλεοράσεις στο δίκτυο:").pack(side="left")
-        self.refresh_btn = ttk.Button(header_row, text="🔄 Ανανέωση", command=self.refresh_devices)
+        ttk.Label(header_row, text=t("tvs_label")).pack(side="left")
+        self.refresh_btn = ttk.Button(header_row, text=t("refresh_btn"), command=self.refresh_devices)
         self.refresh_btn.pack(side="right")
 
         self.device_list = tk.Listbox(devices_frame, height=5, exportselection=False)
@@ -516,16 +546,16 @@ class CastApp:
 
         address_frame = ttk.Frame(self.root)
         address_frame.pack(fill="x", **pad)
-        ttk.Label(address_frame, text="IP τηλεόρασης (γεμίζει αυτόματα, ή γράψε χειροκίνητα):").pack(anchor="w")
+        ttk.Label(address_frame, text=t("address_label")).pack(anchor="w")
         self.adb_address_entry = ttk.Entry(address_frame)
         self.adb_address_entry.pack(fill="x", pady=(2, 0))
         self.adb_address_entry.bind("<Return>", lambda e: self.play_via_vlc())
 
         controls_frame = ttk.Frame(self.root)
         controls_frame.pack(fill="x", **pad)
-        self.play_btn = ttk.Button(controls_frame, text="▶ Play στο VLC", command=self.play_via_vlc)
+        self.play_btn = ttk.Button(controls_frame, text=t("play_btn"), command=self.play_via_vlc)
         self.play_btn.pack(side="left", fill="x", expand=True, padx=(0, 4))
-        self.stop_btn = ttk.Button(controls_frame, text="⏹ Stop", command=self.stop_vlc)
+        self.stop_btn = ttk.Button(controls_frame, text=t("stop_btn"), command=self.stop_vlc)
         self.stop_btn.pack(side="left", padx=(4, 0))
 
         progress_frame = ttk.Frame(self.root)
@@ -535,22 +565,22 @@ class CastApp:
 
         extension_frame = ttk.Frame(self.root)
         extension_frame.pack(fill="x", **pad)
-        ttk.Label(extension_frame, text="Επέκταση browser (βρίσκει video links αυτόματα):").pack(anchor="w")
+        ttk.Label(extension_frame, text=t("ext_label")).pack(anchor="w")
         extension_row = ttk.Frame(extension_frame)
         extension_row.pack(fill="x", pady=(2, 0))
         ttk.Button(
-            extension_row, text="🧩 Εγκατάσταση στο Chrome", command=lambda: self.install_extension("chrome")
+            extension_row, text=t("install_chrome"), command=lambda: self.install_extension("chrome")
         ).pack(side="left", expand=True, fill="x", padx=(0, 4))
         ttk.Button(
-            extension_row, text="🧩 Εγκατάσταση στο Edge", command=lambda: self.install_extension("edge")
+            extension_row, text=t("install_edge"), command=lambda: self.install_extension("edge")
         ).pack(side="left", expand=True, fill="x", padx=(4, 0))
 
         details_frame = ttk.Frame(self.root)
         details_frame.pack(fill="both", expand=True, **pad)
         details_header = ttk.Frame(details_frame)
         details_header.pack(fill="x")
-        ttk.Label(details_header, text="Λεπτομέρειες:").pack(side="left")
-        ttk.Button(details_header, text="Καθαρισμός", command=self._clear_details).pack(side="right")
+        ttk.Label(details_header, text=t("details_label")).pack(side="left")
+        ttk.Button(details_header, text=t("clear_btn"), command=self._clear_details).pack(side="right")
         self.details_text = tk.Text(details_frame, height=8, state="disabled", wrap="word")
         self.details_text.pack(fill="both", expand=True, pady=(2, 0))
 
@@ -558,7 +588,7 @@ class CastApp:
         self._enable_clipboard(self.adb_address_entry)
         self._enable_clipboard(self.details_text, readonly=True)
 
-        self.status_var = tk.StringVar(value="Αναζήτηση τηλεοράσεων στο δίκτυο...")
+        self.status_var = tk.StringVar(value=t("searching_tvs"))
         status_bar = ttk.Label(self.root, textvariable=self.status_var, anchor="w", relief="sunken", padding=(6, 2))
         status_bar.pack(fill="x", side="bottom")
 
@@ -577,12 +607,12 @@ class CastApp:
 
         menu = tk.Menu(widget, tearoff=0)
         if not readonly:
-            menu.add_command(label="Αποκοπή", command=lambda: widget.event_generate("<<Cut>>"))
-        menu.add_command(label="Αντιγραφή", command=lambda: widget.event_generate("<<Copy>>"))
+            menu.add_command(label=t("cm_cut"), command=lambda: widget.event_generate("<<Cut>>"))
+        menu.add_command(label=t("cm_copy"), command=lambda: widget.event_generate("<<Copy>>"))
         if not readonly:
-            menu.add_command(label="Επικόλληση", command=lambda: widget.event_generate("<<Paste>>"))
+            menu.add_command(label=t("cm_paste"), command=lambda: widget.event_generate("<<Paste>>"))
         menu.add_separator()
-        menu.add_command(label="Επιλογή όλων", command=select_all)
+        menu.add_command(label=t("cm_select_all"), command=select_all)
 
         def show_menu(event):
             widget.focus_set()
@@ -610,7 +640,7 @@ class CastApp:
         try:
             text = self.root.clipboard_get().strip()
         except tk.TclError:
-            self.status_var.set("Το πρόχειρο είναι άδειο.")
+            self.status_var.set(t("clipboard_empty"))
             return
         self.url_entry.delete(0, tk.END)
         self.url_entry.insert(0, text)
@@ -643,62 +673,52 @@ class CastApp:
         try:
             server = http.server.ThreadingHTTPServer(("127.0.0.1", CONTROL_SERVER_PORT), _make_control_handler(self))
         except OSError as exc:
-            self._log_detail(
-                f"Δεν άνοιξε ο τοπικός server της επέκτασης (θύρα {CONTROL_SERVER_PORT} σε χρήση — "
-                f"μήπως είναι ήδη ανοιχτό το {APP_NAME};): {exc}"
-            )
+            self._log_detail(t("server_port_busy", port=CONTROL_SERVER_PORT, app=APP_NAME, error=exc))
             return
         self.control_server = server
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        self._log_detail(f"Έτοιμο για την επέκταση browser (θύρα {CONTROL_SERVER_PORT}).")
+        self._log_detail(t("server_ready", port=CONTROL_SERVER_PORT))
 
     def receive_external_url(self, url: str):
         self.url_entry.delete(0, tk.END)
         self.url_entry.insert(0, url)
-        self._log_detail(f"Λήφθηκε link από επέκταση browser: {url}")
+        self._log_detail(t("received_link", url=url))
         if self.adb_address_entry.get().strip():
             self.play_via_vlc()
         else:
-            self.status_var.set("Λήφθηκε link από browser — διάλεξε τηλεόραση και πάτα Play.")
+            self.status_var.set(t("received_link_pick_tv"))
 
     def install_extension(self, browser_name: str):
         ext_dir = resource_path("extension")
         if not os.path.isdir(ext_dir):
-            messagebox.showerror(APP_NAME, f"Δεν βρέθηκε ο φάκελος της επέκτασης:\n{ext_dir}")
+            messagebox.showerror(APP_NAME, t("ext_folder_missing", path=ext_dir))
             return
 
         exe = find_browser_exe(CHROME_PATHS if browser_name == "chrome" else EDGE_PATHS)
         if exe is None:
-            messagebox.showwarning(
-                APP_NAME, f"Δεν βρέθηκε εγκατεστημένο {'Google Chrome' if browser_name == 'chrome' else 'Microsoft Edge'}."
-            )
+            browser = "Google Chrome" if browser_name == "chrome" else "Microsoft Edge"
+            messagebox.showwarning(APP_NAME, t("browser_missing", browser=browser))
             return
 
         try:
             subprocess.Popen(["explorer", ext_dir])
         except Exception as exc:
-            self._log_detail(f"Δεν άνοιξε ο Explorer: {exc}")
+            self._log_detail(t("explorer_failed", error=exc))
 
         extensions_url = "chrome://extensions/" if browser_name == "chrome" else "edge://extensions/"
         try:
             subprocess.Popen([exe, extensions_url])
         except Exception as exc:
-            messagebox.showerror(APP_NAME, f"Δεν άνοιξε ο browser: {exc}")
+            messagebox.showerror(APP_NAME, t("browser_failed", error=exc))
             return
 
-        messagebox.showinfo(
-            "Εγκατάσταση επέκτασης",
-            "Άνοιξαν ο φάκελος της επέκτασης και η σελίδα επεκτάσεων του browser.\n\n"
-            "1) Ενεργοποίησε 'Λειτουργία προγραμματιστή' / 'Developer mode' (πάνω δεξιά).\n"
-            "2) Πάτα 'Load unpacked' / 'Φόρτωση χωρίς πακετάρισμα'.\n"
-            "3) Διάλεξε τον φάκελο 'extension' που μόλις άνοιξε στο Explorer.\n\n"
-            "Αν η επέκταση είναι ήδη εγκατεστημένη, πάτα απλώς το ↻ για να ενημερωθεί.",
-        )
+        messagebox.showinfo(t("ext_install_title"), t("ext_install_body"))
 
     # ---------- Εύρεση τηλεοράσεων ----------
     def refresh_devices(self):
-        self.status_var.set("Αναζήτηση τηλεοράσεων στο δίκτυο...")
+        self.status_var.set(t("searching_tvs"))
         self.refresh_btn.state(["disabled"])
+        self.discovering = True
         threading.Thread(target=self._discover_devices_worker, daemon=True).start()
 
     def _discover_devices_worker(self):
@@ -728,6 +748,7 @@ class CastApp:
         self.ui(self._on_discovery_done, found, error)
 
     def _on_discovery_done(self, found: dict[str, str], error: Exception | None):
+        self.discovering = False
         self.devices = found
         self.device_list.delete(0, tk.END)
         for label in found:
@@ -735,7 +756,7 @@ class CastApp:
         self.refresh_btn.state(["!disabled"])
 
         if not found:
-            msg = "Δεν βρέθηκε καμία τηλεόραση. Μπορείς να γράψεις την IP χειροκίνητα."
+            msg = t("no_tv_found")
             if error:
                 msg += f" ({error})"
             self.status_var.set(msg)
@@ -747,7 +768,7 @@ class CastApp:
         self.device_list.selection_clear(0, tk.END)
         self.device_list.selection_set(index)
         self._set_address(addresses[index])
-        self.status_var.set(f"Βρέθηκαν {len(found)} τηλεόραση/εις. Βάλε link και πάτα Play.")
+        self.status_var.set(t("found_tvs", n=len(found)))
 
     def _on_device_selected(self, _event):
         selection = self.device_list.curselection()
@@ -762,14 +783,14 @@ class CastApp:
             return
         url = self.url_entry.get().strip()
         if not url:
-            messagebox.showwarning(APP_NAME, "Βάλε πρώτα ένα link βίντεο.")
+            messagebox.showwarning(APP_NAME, t("need_url"))
             return
         if not url.lower().startswith(("http://", "https://", "rtsp://", "rtmp://")):
-            messagebox.showwarning(APP_NAME, "Το link πρέπει να ξεκινά με http:// ή https://")
+            messagebox.showwarning(APP_NAME, t("bad_url"))
             return
         address = self.adb_address_entry.get().strip()
         if not address:
-            messagebox.showwarning(APP_NAME, "Διάλεξε τηλεόραση από τη λίστα ή γράψε IP χειροκίνητα.")
+            messagebox.showwarning(APP_NAME, t("need_tv"))
             return
         self._start_task(self._play_worker, normalize_address(address), url)
 
@@ -778,7 +799,7 @@ class CastApp:
             return
         address = self.adb_address_entry.get().strip()
         if not address:
-            messagebox.showwarning(APP_NAME, "Διάλεξε τηλεόραση από τη λίστα ή γράψε IP χειροκίνητα.")
+            messagebox.showwarning(APP_NAME, t("need_tv"))
             return
         self._start_task(self._stop_worker, normalize_address(address))
 
@@ -791,11 +812,11 @@ class CastApp:
             try:
                 worker(*args)
             except Exception as exc:
-                self.log(f"Απρόσμενο σφάλμα: {exc}")
-                self.status("Κάτι πήγε στραβά — δες τις Λεπτομέρειες.")
+                self.log(t("unexpected_error", error=exc))
+                self.status(t("something_wrong"))
             finally:
                 self.busy.clear()
-                self.ui(self._set_busy, False)
+                self.ui(lambda: self._set_busy(False))
 
         threading.Thread(target=run, daemon=True).start()
 
@@ -803,29 +824,29 @@ class CastApp:
         """Συνδέεται στην TV και επιστρέφει τη διεύθυνση που δούλεψε (μπορεί να
         διαφέρει αν η TV άλλαξε IP), ή None αν απέτυχε."""
         if find_adb() is None:
-            self.log("Δεν βρέθηκε το adb (λείπει ο φάκελος platform-tools;).")
-            self.status("Δεν βρέθηκε το adb.")
+            self.log(t("adb_missing_log"))
+            self.status(t("adb_missing_status"))
             return None
 
-        self.status(f"Σύνδεση με {address}...")
+        self.status(t("connecting", address=address))
         if not tv_port_reachable(address):
-            self.log(f"Δεν απαντά το {address} — ψάχνω αν άλλαξε IP η TV...")
+            self.log(t("not_responding_searching", address=address))
             found = next((a for _name, a in adb_mdns_devices() if tv_port_reachable(a)), None)
             if not found:
-                self.log(f"Η τηλεόραση δεν απαντά. {TV_UNREACHABLE_HINT}")
-                self.status("Η τηλεόραση δεν απαντά στο δίκτυο.")
+                self.log(t("tv_unreachable_log", hint=t("unreachable_hint")))
+                self.status(t("tv_unreachable_status"))
                 return None
             address = found
-            self.log(f"Βρέθηκε η TV στη νέα διεύθυνση {address}")
-            self.ui(self._set_address, address)
+            self.log(t("found_new_address", address=address))
+            self.ui(lambda: self._set_address(found))
 
         adb_disconnect(address)
         ok, output = adb_connect(address)
         self.log(f"adb connect: {output}")
 
         if not ok and "authenticate" in output.lower():
-            self.status("Χρειάζεται αποδοχή στην τηλεόραση — κοίτα την οθόνη της TV!")
-            self.log(ADB_AUTH_HINT)
+            self.status(t("auth_status"))
+            self.log(t("auth_hint"))
             for _ in range(15):
                 time.sleep(2)
                 ok, output = adb_connect(address)
@@ -834,7 +855,7 @@ class CastApp:
             self.log(f"adb connect: {output}")
 
         if not ok:
-            self.status("Αποτυχία σύνδεσης με την TV (έλεγξε IP / Network debugging).")
+            self.status(t("connect_failed_status"))
             return None
 
         state = ""
@@ -847,20 +868,20 @@ class CastApp:
             if state == "unauthorized" and not auth_hint_shown:
                 auth_hint_shown = True
                 deadline = time.time() + 30
-                self.status("Χρειάζεται αποδοχή στην τηλεόραση — κοίτα την οθόνη της TV!")
-                self.log(ADB_AUTH_HINT)
+                self.status(t("auth_status"))
+                self.log(t("auth_hint"))
             time.sleep(1)
 
         if state != "device":
-            self.log(f"Η TV δεν είναι έτοιμη (κατάσταση: {state}). {TV_UNREACHABLE_HINT}")
-            self.status("Η τηλεόραση δεν απαντά μέσω ADB.")
+            self.log(t("tv_not_ready_log", state=state, hint=t("unreachable_hint")))
+            self.status(t("tv_not_ready_status"))
             return None
 
         update_config(last_address=address)
         return address
 
     def _play_worker(self, address: str, url: str):
-        self.log(f"→ Play στο {address}")
+        self.log(t("play_to", address=address))
         address = self._connect(address)
         if address is None:
             return
@@ -868,25 +889,25 @@ class CastApp:
 
         installed = adb_is_vlc_installed(address)
         if installed is False:
-            self.log("Το VLC δεν είναι εγκατεστημένο στην τηλεόραση.")
+            self.log(t("vlc_missing"))
             if not self._install_vlc(address):
                 return
         elif installed is None:
-            self.log("Δεν μπόρεσα να ελέγξω αν υπάρχει VLC — δοκιμάζω εκκίνηση ούτως ή άλλως.")
+            self.log(t("vlc_check_failed"))
         self.progress(85)
 
         # Κλείνουμε τυχόν 'κολλημένο' VLC ώστε να ξεκινάει φρέσκο.
         adb_stop_vlc(address)
         self.progress(90)
 
-        self.status("Εκκίνηση VLC...")
+        self.status(t("starting_vlc"))
         ok, output = adb_play_vlc(address, url)
         self.log(f"am start: {output}")
         if ok:
-            self.status("✓ Παίζει στο VLC της τηλεόρασης.")
+            self.status(t("playing"))
             self.progress(100)
         else:
-            self.status("Αποτυχία εκκίνησης VLC στην τηλεόραση — δες τις Λεπτομέρειες.")
+            self.status(t("play_failed"))
 
     def _stop_worker(self, address: str):
         address = self._connect(address)
@@ -894,25 +915,25 @@ class CastApp:
             return
         ok, output = adb_stop_vlc(address)
         if ok:
-            self.status("⏹ Το VLC σταμάτησε.")
+            self.status(t("stopped"))
             self.progress(100)
         else:
             self.log(f"force-stop: {output}")
-            self.status("Αποτυχία διακοπής VLC.")
+            self.status(t("stop_failed"))
 
     def _install_vlc(self, address: str) -> bool:
         """Κατεβάζει (από το επίσημο get.videolan.org) και εγκαθιστά σιωπηλά το VLC
         στην τηλεόραση, με βάση την αρχιτεκτονική της. Επιστρέφει True αν πέτυχε."""
-        self.status("Έλεγχος αρχιτεκτονικής τηλεόρασης...")
+        self.status(t("checking_abi"))
         abi = adb_device_abi(address)
         if abi is None:
-            self.status("Δεν αναγνωρίστηκε η αρχιτεκτονική της τηλεόρασης — εγκατάστησε το VLC χειροκίνητα.")
+            self.status(t("abi_unknown"))
             return False
-        self.log(f"Αρχιτεκτονική τηλεόρασης: {abi}")
+        self.log(t("abi", abi=abi))
         self.progress(25)
 
         try:
-            self.status("Εύρεση τελευταίας έκδοσης VLC...")
+            self.status(t("finding_vlc"))
             apk_url = find_vlc_apk_url(abi)
             self.log(f"APK: {apk_url}")
 
@@ -923,24 +944,24 @@ class CastApp:
                 if bucket != last_reported[0]:
                     last_reported[0] = bucket
                     self.progress(25 + bucket * 0.45)
-                    self.status(f"Λήψη VLC... {bucket}%")
+                    self.status(t("downloading_vlc", percent=bucket))
 
             apk_path = download_vlc_apk(apk_url, on_progress=on_dl_progress)
             self.progress(70)
 
-            self.status("Εγκατάσταση VLC στην τηλεόραση (μπορεί να πάρει 1-2 λεπτά)...")
+            self.status(t("installing_vlc"))
             ok, output = adb_install_apk(address, apk_path)
             self.log(f"adb install: {output}")
             shutil.rmtree(os.path.dirname(apk_path), ignore_errors=True)
 
             if not ok:
-                self.status("Αποτυχία εγκατάστασης VLC.")
+                self.status(t("install_failed"))
                 return False
-            self.log("Το VLC εγκαταστάθηκε επιτυχώς.")
+            self.log(t("vlc_installed"))
             return True
         except Exception as exc:
-            self.log(f"Σφάλμα εγκατάστασης VLC: {exc}")
-            self.status("Αποτυχία εγκατάστασης VLC.")
+            self.log(t("install_error", error=exc))
+            self.status(t("install_failed"))
             return False
 
     def shutdown(self):
@@ -957,6 +978,7 @@ class CastApp:
 
 
 def main():
+    set_language(load_config().get("language") or system_language())
     root = tk.Tk()
     app = CastApp(root)
 
