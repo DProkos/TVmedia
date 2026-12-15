@@ -1,0 +1,121 @@
+; TVmedia installer (NSIS 3). Build: makensis installer.nsi
+; Περιμένει το build\pyi-dist\TVmedia.exe (βλ. README).
+
+Unicode true
+!include "MUI2.nsh"
+
+!define APP_NAME "TVmedia"
+!define APP_VERSION "1.1.0"
+!define APP_PUBLISHER "Διονύσης Προκός"
+!define APP_EXE "TVmedia.exe"
+!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
+
+Name "${APP_NAME}"
+OutFile "build\${APP_NAME}-Setup-${APP_VERSION}.exe"
+; Εγκατάσταση ανά χρήστη: δεν χρειάζεται δικαιώματα διαχειριστή.
+InstallDir "$LOCALAPPDATA\Programs\${APP_NAME}"
+InstallDirRegKey HKCU "Software\${APP_NAME}" "InstallDir"
+RequestExecutionLevel user
+SetCompressor /SOLID lzma
+
+VIProductVersion "${APP_VERSION}.0"
+VIAddVersionKey "ProductName" "${APP_NAME}"
+VIAddVersionKey "ProductVersion" "${APP_VERSION}"
+VIAddVersionKey "FileVersion" "${APP_VERSION}"
+VIAddVersionKey "FileDescription" "${APP_NAME} Setup"
+VIAddVersionKey "CompanyName" "${APP_PUBLISHER}"
+VIAddVersionKey "LegalCopyright" "${APP_PUBLISHER}"
+
+!define MUI_ICON "logo.ico"
+!define MUI_UNICON "logo.ico"
+!define MUI_ABORTWARNING
+
+!define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
+!define MUI_FINISHPAGE_RUN_TEXT "Εκκίνηση του ${APP_NAME}"
+; Το "show readme" της τελικής σελίδας χρησιμοποιείται για την επέκταση browser.
+!define MUI_FINISHPAGE_SHOWREADME ""
+!define MUI_FINISHPAGE_SHOWREADME_TEXT "Εγκατάσταση της επέκτασης στο Chrome"
+!define MUI_FINISHPAGE_SHOWREADME_FUNCTION InstallChromeExtension
+
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+
+!insertmacro MUI_LANGUAGE "Greek"
+
+Section "Install"
+  ; Αν τρέχει ήδη (αναβάθμιση), το κλείνουμε ώστε να αντικατασταθεί το exe.
+  nsExec::Exec 'taskkill /F /IM "${APP_EXE}"'
+  Sleep 500
+
+  SetOutPath "$INSTDIR"
+  File "build\pyi-dist\${APP_EXE}"
+  File "logo.ico"
+  File "logo.png"
+  File "README.md"
+
+  RMDir /r "$INSTDIR\extension"
+  SetOutPath "$INSTDIR\extension"
+  File /r "extension\*.*"
+  SetOutPath "$INSTDIR"
+
+  CreateDirectory "$SMPROGRAMS\${APP_NAME}"
+  CreateShortcut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\logo.ico"
+  CreateShortcut "$SMPROGRAMS\${APP_NAME}\Απεγκατάσταση ${APP_NAME}.lnk" "$INSTDIR\Uninstall.exe"
+  CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\logo.ico"
+
+  WriteUninstaller "$INSTDIR\Uninstall.exe"
+  WriteRegStr HKCU "Software\${APP_NAME}" "InstallDir" "$INSTDIR"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${APP_NAME}"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${APP_VERSION}"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "${APP_PUBLISHER}"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\logo.ico"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+  WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
+  WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
+SectionEnd
+
+; Ο Chrome δεν επιτρέπει αθόρυβη εγκατάσταση επεκτάσεων εκτός Web Store, οπότε
+; ανοίγουμε τη σελίδα επεκτάσεων + τον φάκελο και δείχνουμε τα 3 βήματα.
+Function InstallChromeExtension
+  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe" ""
+  StrCmp $0 "" 0 found
+  ReadRegStr $0 HKLM "Software\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe" ""
+  StrCmp $0 "" 0 found
+  MessageBox MB_ICONEXCLAMATION "Δεν βρέθηκε εγκατεστημένο Google Chrome.$\r$\n$\r$\nΜπορείς να εγκαταστήσεις την επέκταση αργότερα από το ${APP_NAME} (κουμπί 'Εγκατάσταση στο Chrome/Edge')."
+  Return
+  found:
+  ExecShell "open" "$INSTDIR\extension"
+  Exec '"$0" "chrome://extensions/"'
+  MessageBox MB_ICONINFORMATION "Άνοιξαν ο φάκελος της επέκτασης και η σελίδα επεκτάσεων του Chrome.$\r$\n$\r$\n1) Ενεργοποίησε το 'Developer mode' (πάνω δεξιά).$\r$\n2) Πάτα 'Load unpacked'.$\r$\n3) Διάλεξε τον φάκελο:$\r$\n    $INSTDIR\extension"
+FunctionEnd
+
+Section "Uninstall"
+  nsExec::Exec 'taskkill /F /IM "${APP_EXE}"'
+  ; Το ενσωματωμένο adb μπορεί να τρέχει ακόμα ως server.
+  IfFileExists "$LOCALAPPDATA\${APP_NAME}\platform-tools\adb.exe" 0 +2
+    nsExec::Exec '"$LOCALAPPDATA\${APP_NAME}\platform-tools\adb.exe" kill-server'
+  Sleep 500
+
+  RMDir /r "$LOCALAPPDATA\${APP_NAME}\platform-tools"
+  RMDir "$LOCALAPPDATA\${APP_NAME}"
+
+  Delete "$INSTDIR\${APP_EXE}"
+  Delete "$INSTDIR\logo.ico"
+  Delete "$INSTDIR\logo.png"
+  Delete "$INSTDIR\README.md"
+  Delete "$INSTDIR\Uninstall.exe"
+  RMDir /r "$INSTDIR\extension"
+  RMDir "$INSTDIR"
+
+  Delete "$DESKTOP\${APP_NAME}.lnk"
+  RMDir /r "$SMPROGRAMS\${APP_NAME}"
+
+  DeleteRegKey HKCU "${UNINSTALL_KEY}"
+  DeleteRegKey HKCU "Software\${APP_NAME}"
+SectionEnd

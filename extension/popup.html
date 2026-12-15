@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="el">
+<head>
+<meta charset="UTF-8" />
+<title>TVmedia</title>
+<style>
+  body {
+    font-family: "Segoe UI", Arial, sans-serif;
+    width: 340px;
+    margin: 0;
+    padding: 12px;
+    background: #15202b;
+    color: #e8eef2;
+  }
+  h1 {
+    font-size: 14px;
+    margin: 0 0 10px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  h1 img {
+    width: 22px;
+    height: 22px;
+  }
+  .link-item {
+    background: #1e2b38;
+    border-radius: 8px;
+    padding: 10px;
+    margin-bottom: 8px;
+  }
+  .link-url {
+    font-size: 11px;
+    word-break: break-all;
+    color: #9db4c0;
+    margin-bottom: 8px;
+  }
+  button {
+    width: 100%;
+    background: #2196f3;
+    color: white;
+    border: none;
+    border-radius: 6px;
+    padding: 8px;
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  button:hover {
+    background: #1976d2;
+  }
+  button:disabled {
+    background: #4a5a66;
+    cursor: default;
+  }
+  .row {
+    display: flex;
+    gap: 6px;
+  }
+  .row button.secondary {
+    width: auto;
+    flex: 0 0 auto;
+    background: #37474f;
+  }
+  .row button.secondary:hover {
+    background: #455a64;
+  }
+  .manual {
+    margin-top: 6px;
+    padding-top: 10px;
+    border-top: 1px solid #2c3e4f;
+  }
+  .manual input {
+    flex: 1;
+    min-width: 0;
+    background: #1e2b38;
+    color: #e8eef2;
+    border: 1px solid #2c3e4f;
+    border-radius: 6px;
+    padding: 7px;
+    font-size: 12px;
+  }
+  .manual button {
+    width: auto;
+  }
+  .warn {
+    background: #4a3a12;
+    color: #ffe08a;
+    border-radius: 8px;
+    padding: 10px;
+    margin-bottom: 10px;
+    font-size: 12px;
+    line-height: 1.4;
+  }
+  .warn button {
+    margin-top: 8px;
+    background: #8a6d1d;
+  }
+  .empty {
+    color: #8fa3ad;
+    font-size: 12px;
+    text-align: center;
+    padding: 24px 8px;
+    line-height: 1.5;
+  }
+  .status {
+    font-size: 11px;
+    margin-top: 10px;
+    text-align: center;
+    min-height: 14px;
+    color: #9db4c0;
+  }
+</style>
+</head>
+<body>
+  <h1><img src="icons/icon48.png" alt="" /> TVmedia</h1>
+  <div id="links"></div>
+  <div class="manual row">
+    <input id="manual-url" type="text" placeholder="Επικόλλησε link βίντεο (Ctrl+V)..." />
+    <button id="manual-play">▶ Play</button>
+  </div>
+  <div class="status" id="status"></div>
+  <script src="popup.js"></script>
+</body>
+</html>
