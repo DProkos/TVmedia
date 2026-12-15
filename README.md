@@ -2,6 +2,10 @@
 
 **English** | [Ελληνικά](README.el.md)
 
+[![Download TVmedia](https://img.shields.io/badge/Download-TVmedia%20for%20Windows-2196f3?style=for-the-badge&logo=windows)](https://github.com/DProkos/TVmedia/releases/latest/download/TVmedia-Setup.exe)
+
+**[⬇ Download the latest version (TVmedia-Setup.exe)](https://github.com/DProkos/TVmedia/releases/latest/download/TVmedia-Setup.exe)** · [All releases](https://github.com/DProkos/TVmedia/releases)
+
 Send a video link (m3u8 / mp4) from your computer to **VLC on your Android TV** with one click, over ADB.
 
 It comes with a Chrome/Edge extension. The extension automatically finds the videos on the page you're watching and sends them to the TV, so you don't have to dig through DevTools.
@@ -25,7 +29,7 @@ adb is bundled with the app, so you don't need to install anything else on your 
 
 ## Installation
 
-1. Download `TVmedia-Setup-x.y.z.exe` from [Releases](../../releases).
+1. Download **[TVmedia-Setup.exe](https://github.com/DProkos/TVmedia/releases/latest/download/TVmedia-Setup.exe)** (latest version).
 2. Run it. It doesn't need admin rights, because it installs to `%LOCALAPPDATA%\Programs\TVmedia`.
 3. On the last page, leave **"Install the Chrome extension"** checked and follow the 3 steps shown.
 
@@ -108,7 +112,7 @@ With [NSIS 3](https://nsis.sourceforge.io/), after building the exe:
 "C:\Program Files (x86)\NSIS\makensis.exe" installer.nsi
 ```
 
-The installer is written to `build\TVmedia-Setup-<version>.exe`.
+The installer is written to `build\TVmedia-Setup.exe`. Keep this name when attaching it to a release, so the download link above always points to the latest version.
 
 For a new release, update `APP_VERSION` in both `app.py` and `installer.nsi`. The extension has its own version. If you change it, update it in both places: `extension/manifest.json` and `EXPECTED_VERSION` in `extension/popup.js`.
 

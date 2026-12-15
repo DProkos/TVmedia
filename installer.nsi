@@ -11,7 +11,8 @@ Unicode true
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
 
 Name "${APP_NAME}"
-OutFile "build\${APP_NAME}-Setup-${APP_VERSION}.exe"
+; Σταθερό όνομα ώστε το .../releases/latest/download/TVmedia-Setup.exe να δείχνει πάντα στην τελευταία έκδοση.
+OutFile "build\${APP_NAME}-Setup.exe"
 ; Εγκατάσταση ανά χρήστη: δεν χρειάζεται δικαιώματα διαχειριστή.
 InstallDir "$LOCALAPPDATA\Programs\${APP_NAME}"
 InstallDirRegKey HKCU "Software\${APP_NAME}" "InstallDir"

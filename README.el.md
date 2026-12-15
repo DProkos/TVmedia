@@ -2,6 +2,10 @@
 
 [English](README.md) | **Ελληνικά**
 
+[![Λήψη TVmedia](https://img.shields.io/badge/%CE%9B%CE%AE%CF%88%CE%B7-TVmedia%20%CE%B3%CE%B9%CE%B1%20Windows-2196f3?style=for-the-badge&logo=windows)](https://github.com/DProkos/TVmedia/releases/latest/download/TVmedia-Setup.exe)
+
+**[⬇ Λήψη της τελευταίας έκδοσης (TVmedia-Setup.exe)](https://github.com/DProkos/TVmedia/releases/latest/download/TVmedia-Setup.exe)** · [Όλες οι εκδόσεις](https://github.com/DProkos/TVmedia/releases)
+
 Στέλνει ένα link βίντεο (m3u8 / mp4) από τον υπολογιστή στο **VLC της Android TV** με ένα κλικ, μέσω ADB.
 
 Μαζί του υπάρχει μια επέκταση για Chrome/Edge. Η επέκταση εντοπίζει αυτόματα τα βίντεο της σελίδας που βλέπεις και τα στέλνει στην τηλεόραση, χωρίς ψάξιμο στο DevTools.
@@ -25,7 +29,7 @@
 
 ## Εγκατάσταση
 
-1. Κατέβασε τον `TVmedia-Setup-x.y.z.exe` από τα [Releases](../../releases).
+1. Κατέβασε τον **[TVmedia-Setup.exe](https://github.com/DProkos/TVmedia/releases/latest/download/TVmedia-Setup.exe)** (τελευταία έκδοση).
 2. Τρέξε τον. Δεν χρειάζεται δικαιώματα διαχειριστή, γιατί εγκαθίσταται στο `%LOCALAPPDATA%\Programs\TVmedia`.
 3. Στο τέλος, άφησε τσεκαρισμένο το **"Εγκατάσταση της επέκτασης στο Chrome"** και ακολούθησε τα 3 βήματα που θα εμφανιστούν.
 
@@ -108,7 +112,7 @@ python -m PyInstaller --noconfirm --onefile --windowed --name TVmedia --icon "%C
 "C:\Program Files (x86)\NSIS\makensis.exe" installer.nsi
 ```
 
-Ο installer βγαίνει στο `build\TVmedia-Setup-<έκδοση>.exe`.
+Ο installer βγαίνει στο `build\TVmedia-Setup.exe`. Κράτα αυτό το όνομα όταν τον ανεβάζεις σε release, ώστε ο σύνδεσμος λήψης στην αρχή να δείχνει πάντα στην τελευταία έκδοση.
 
 Όταν βγάζεις νέα έκδοση, άλλαξε τον αριθμό της στο `APP_VERSION` του `app.py` και του `installer.nsi`. Η επέκταση έχει δική της έκδοση. Αν την αλλάξεις, άλλαξέ τη και στα δύο σημεία: στο `extension/manifest.json` και στο `EXPECTED_VERSION` του `extension/popup.js`.
 
