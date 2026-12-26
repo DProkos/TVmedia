@@ -29,7 +29,8 @@ import kotlin.concurrent.thread
  *   GET  /info  → {"app":"tvmedia","name":..., "version":...}
  *   POST /play  ← {"url", "title", "referer", "origin", "user_agent", "mime", "live_mirror", "start_over",
  *                  "subtitles": [{"url", "lang", "label"}]}
- *   POST /subtitle ← {"url", "lang", "label"}: υπότιτλος στο βίντεο που παίζει ήδη
+ *   POST /subtitle ← {"url", "lang", "label", "replace"?}: υπότιτλος στο βίντεο που παίζει ήδη
+ *                  ("replace": το URL ενός υποτίτλου που αντικαθίσταται, π.χ. από τη συγχρονισμένη του εκδοχή)
  *   POST /stop  → κλείνει την αναπαραγωγή
  *
  * Δέχεται μόνο συνδέσεις από το τοπικό δίκτυο. Τρέχει ως foreground service ώστε
@@ -136,8 +137,10 @@ class ReceiverService : Service() {
                     }
                     method == "POST" && path == "/play" -> play(String(body, Charsets.UTF_8)).let { (status, json) -> reply(out, status, json) }
                     method == "POST" && path == "/subtitle" -> {
-                        val track = SubtitleTrack.listFromJson("[" + String(body, Charsets.UTF_8) + "]").firstOrNull()
-                        val ok = track != null && onMain { PlayerActivity.addSubtitle(track) } == true
+                        val text = String(body, Charsets.UTF_8)
+                        val track = SubtitleTrack.listFromJson("[$text]").firstOrNull()
+                        val replace = runCatching { JSONObject(text).optString("replace") }.getOrDefault("")
+                        val ok = track != null && onMain { PlayerActivity.addSubtitle(track, replace) } == true
                         reply(out, if (ok) 200 else 409, if (ok) JSONObject().put("ok", true) else error("not playing"))
                     }
                     method == "POST" && path == "/stop" -> {

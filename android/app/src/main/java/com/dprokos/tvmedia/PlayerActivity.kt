@@ -132,6 +132,7 @@ class PlayerActivity : Activity() {
         releasePlayer()
         turnScreenOn()
         pendingSubtitle = null
+        endSyncMode(save = false)
         liveMirror = intent.getBooleanExtra(EXTRA_LIVE_MIRROR, false)
         // Στη μετάδοση καρτέλας τα controls δεν χρειάζονται (εμφανίζονται με το OK).
         playerView.controllerAutoShow = !liveMirror
@@ -146,6 +147,7 @@ class PlayerActivity : Activity() {
             userAgent = intent.getStringExtra(EXTRA_USER_AGENT) ?: previous?.userAgent,
             subtitles = intent.getStringExtra(EXTRA_SUBTITLES)?.let { SubtitleTrack.listFromJson(it) }
                 ?: previous?.subtitles ?: emptyList(),
+            subtitleOffsetMs = previous?.subtitleOffsetMs ?: 0,
             positionMs = previous?.positionMs ?: 0,
             durationMs = previous?.durationMs ?: 0,
         )
@@ -179,7 +181,13 @@ class PlayerActivity : Activity() {
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(20_000)
             .setDefaultRequestProperties(req.requestHeaders())
-        val mediaSources = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http))
+        // Τα αρχεία υποτίτλων περνούν από τη ρύθμιση συγχρονισμού (βλ. SubtitleShift).
+        val dataSources = SubtitleShiftDataSource.Factory(
+            DefaultDataSource.Factory(this, http),
+            isSubtitle = { uri -> request?.subtitles?.any { it.url == uri.toString() } == true },
+            offsetMs = { request?.subtitleOffsetMs ?: 0 },
+        )
+        val mediaSources = DefaultMediaSourceFactory(dataSources)
             .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6))
         val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
         val builder = ExoPlayer.Builder(this, renderers).setMediaSourceFactory(mediaSources)
@@ -255,11 +263,11 @@ class PlayerActivity : Activity() {
     }
 
     /** Νέος υπότιτλος στο βίντεο που παίζει: συνεχίζει από το ίδιο σημείο και τον ανοίγει. */
-    private fun addSubtitleTrack(track: SubtitleTrack): Boolean {
+    private fun addSubtitleTrack(track: SubtitleTrack, replaceUrl: String = ""): Boolean {
         val req = request ?: return false
         if (liveMirror) return false
-        val subtitles = (req.subtitles.filter { it.url != track.url } + track).takeLast(20)
-        val updated = req.copy(subtitles = subtitles)
+        val subtitles = (req.subtitles.filter { it.url != track.url && it.url != replaceUrl } + track).takeLast(20)
+        val updated = req.copy(subtitles = subtitles, subtitleOffsetMs = 0)
         request = updated
         store.put(updated.copy(positionMs = store.find(req.url)?.positionMs ?: req.positionMs))
         val p = player
@@ -276,8 +284,78 @@ class PlayerActivity : Activity() {
                 .build()
             prepare(p, updated)
         }
-        showMessage(getString(R.string.subtitle_added, track.label ?: track.lang ?: ""), autoHideMs = 3_000)
+        val name = track.label ?: track.lang ?: ""
+        val replaced = replaceUrl.isNotEmpty() && req.subtitles.any { it.url == replaceUrl }
+        showMessage(getString(if (replaced) R.string.subtitle_synced else R.string.subtitle_added, name), autoHideMs = 3_000)
         return true
+    }
+
+    // ---------- Συγχρονισμός υποτίτλων ----------
+    // Μενού (ή ▲ με κρυφά χειριστήρια): ◀ ▶ ±0,25″, ▲ ▼ ±1″, OK/Πίσω τέλος. Κάθε αλλαγή
+    // ξαναφορτώνει τους υπότιτλους από το ίδιο σημείο (λίγο μετά την τελευταία πίεση).
+
+    private var syncMode = false
+    private var offsetPending = false
+    private val applyOffsetTask = Runnable {
+        offsetPending = false
+        reloadAtCurrentPosition()
+    }
+    private val endSyncTask = Runnable { endSyncMode(save = true) }
+
+    private fun hasSubtitles(p: Player) =
+        request?.subtitles?.isNotEmpty() == true || p.currentTracks.groups.any { it.type == C.TRACK_TYPE_TEXT }
+
+    private fun startSyncMode(p: ExoPlayer): Boolean {
+        if (request?.subtitles.isNullOrEmpty()) {
+            showMessage(getString(if (hasSubtitles(p)) R.string.subtitle_sync_external_only else R.string.subtitles_none), autoHideMs = 3_000)
+            return true
+        }
+        syncMode = true
+        playerView.hideController()
+        showSyncMessage()
+        return true
+    }
+
+    private fun changeOffset(deltaMs: Long) {
+        val req = request ?: return
+        request = req.copy(subtitleOffsetMs = (req.subtitleOffsetMs + deltaMs).coerceIn(-600_000, 600_000))
+        showSyncMessage()
+        handler.removeCallbacks(applyOffsetTask)
+        handler.postDelayed(applyOffsetTask, 700)
+        offsetPending = true
+    }
+
+    private fun showSyncMessage() {
+        val offset = request?.subtitleOffsetMs ?: 0
+        val value = (if (offset > 0) "+" else if (offset < 0) "−" else "") +
+            String.format(Locale.getDefault(), "%.2f″", kotlin.math.abs(offset) / 1000.0)
+        showMessage(getString(R.string.subtitle_sync, value))
+        handler.removeCallbacks(endSyncTask)
+        handler.postDelayed(endSyncTask, 10_000)
+    }
+
+    private fun endSyncMode(save: Boolean) {
+        if (!syncMode) return
+        syncMode = false
+        handler.removeCallbacks(endSyncTask)
+        if (offsetPending) {
+            handler.removeCallbacks(applyOffsetTask)
+            offsetPending = false
+            reloadAtCurrentPosition()
+        }
+        val req = request ?: return
+        if (save) store.updateSubtitleOffset(req.url, req.subtitleOffsetMs)
+        messageView.visibility = View.GONE
+    }
+
+    private fun reloadAtCurrentPosition() {
+        val p = player ?: return
+        val req = request ?: return
+        if (!mimeResolved) return
+        resumePositionMs = if (p.isCurrentMediaItemLive) 0 else p.currentPosition.coerceAtLeast(0)
+        resumePlayWhenReady = p.playWhenReady
+        store.updateSubtitleOffset(req.url, req.subtitleOffsetMs)
+        prepare(p, req)
     }
 
     /** Κουμπί CC: ανάβει/σβήνει τους υπότιτλους. */
@@ -436,6 +514,20 @@ class PlayerActivity : Activity() {
             consumedKeyCode = KeyEvent.KEYCODE_UNKNOWN
             return true
         }
+        if (syncMode && p != null) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_LEFT -> changeOffset(-250)
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> changeOffset(250)
+                    KeyEvent.KEYCODE_DPAD_UP -> changeOffset(1_000)
+                    KeyEvent.KEYCODE_DPAD_DOWN -> changeOffset(-1_000)
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_BACK,
+                    KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_CAPTIONS -> endSyncMode(save = true)
+                    else -> return super.dispatchKeyEvent(event)
+                }
+            }
+            return true
+        }
         if (event.action == KeyEvent.ACTION_DOWN) {
             val controllerVisible = playerView.isControllerFullyVisible
             val handled = when (event.keyCode) {
@@ -458,6 +550,9 @@ class PlayerActivity : Activity() {
                         false
                     }
                 KeyEvent.KEYCODE_CAPTIONS -> p != null && toggleSubtitles(p)
+                KeyEvent.KEYCODE_MENU -> p != null && !liveMirror && startSyncMode(p)
+                KeyEvent.KEYCODE_DPAD_UP -> !controllerVisible && p != null && !liveMirror &&
+                    request?.subtitles?.isNotEmpty() == true && startSyncMode(p)
                 else -> false
             }
             if (handled) {
@@ -551,10 +646,10 @@ class PlayerActivity : Activity() {
         }
 
         /** Υπότιτλος από τον υπολογιστή για το βίντεο που παίζει. Στο main thread. */
-        fun addSubtitle(track: SubtitleTrack): Boolean {
+        fun addSubtitle(track: SubtitleTrack, replaceUrl: String = ""): Boolean {
             val activity = current?.get() ?: return false
             if (activity.isFinishing) return false
-            return activity.addSubtitleTrack(track)
+            return activity.addSubtitleTrack(track, replaceUrl)
         }
 
         /** Εντολή από τον υπολογιστή: toggle / play / pause. Στο main thread. */

@@ -32,4 +32,8 @@
     <string name="subtitles_off">Υπότιτλοι: όχι</string>
     <string name="subtitles_none">Αυτό το βίντεο δεν έχει υπότιτλους</string>
     <string name="subtitle_added">Προστέθηκαν υπότιτλοι: %1$s</string>
+    <string name="subtitle_sync">Συγχρονισμός υποτίτλων: %1$s
+◀ ▶ νωρίτερα / αργότερα κατά 0,25″ · ▲ ▼ κατά 1″ · OK τέλος</string>
+    <string name="subtitle_sync_external_only">Ο συγχρονισμός δουλεύει για υπότιτλους που στάλθηκαν από τον υπολογιστή ή την επέκταση</string>
+    <string name="subtitle_synced">Οι υπότιτλοι συγχρονίστηκαν με τον ήχο: %1$s</string>
 </resources>

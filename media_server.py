@@ -307,6 +307,10 @@ class MediaServer:
         self.close_live()
         self.httpd.shutdown()
 
+    def path_for_token(self, token: str) -> str | None:
+        """Το τοπικό αρχείο πίσω από ένα link /media/<token>/ (αν το δημοσίευσε αυτός ο server)."""
+        return self._lookup(token)
+
     def _lookup(self, token: str) -> str | None:
         with self._lock:
             return self._files.get(token)

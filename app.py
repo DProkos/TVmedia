@@ -31,6 +31,7 @@ import pychromecast
 import pystray
 from PIL import Image
 
+import subsync
 import winintegration
 from i18n import LANGUAGES, get_language, set_language, system_language, t
 from media_server import MediaServer, decode_subtitle as media_server_decode_subtitle
@@ -42,7 +43,7 @@ except Exception:  # χωρίς drag & drop αν λείπει η βιβλιοθ�
     TkinterDnD = None
 
 APP_NAME = "TVmedia"
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.4.1"
 
 VLC_PACKAGE_ACTIVITY = "org.videolan.vlc/org.videolan.vlc.gui.video.VideoPlayerActivity"
 VLC_PACKAGE_NAME = "org.videolan.vlc"
@@ -52,7 +53,7 @@ VLC_PACKAGE_NAME = "org.videolan.vlc"
 # είναι μικρότερο από αυτό.
 PLAYER_PACKAGE = "com.dprokos.tvmedia"
 PLAYER_ACTIVITY = f"{PLAYER_PACKAGE}/.PlayerActivity"
-PLAYER_VERSION_CODE = 7
+PLAYER_VERSION_CODE = 8
 DEFAULT_ADB_PORT = 5555
 
 # Επίσημο, σταθερό mirror του VideoLAN που πάντα δείχνει στην τελευταία έκδοση
@@ -430,7 +431,7 @@ def direct_player_info(host: str, timeout: float = 1.5) -> dict | None:
 def direct_play(host: str, url: str, title: str = "", headers: dict | None = None,
                 live_mirror: bool = False, subtitles: list | None = None) -> tuple[bool, str]:
     payload = {"url": url, "title": title, "live_mirror": live_mirror}
-    if subtitles:
+    if subtitles is not None:  # και κενή λίστα: σβήνει παλιούς υπότιτλους του ιστορικού
         payload["subtitles"] = subtitles
     for name, key in (("Referer", "referer"), ("Origin", "origin"), ("User-Agent", "user_agent")):
         if headers and headers.get(name):
@@ -441,9 +442,13 @@ def direct_play(host: str, url: str, title: str = "", headers: dict | None = Non
     return bool(reply.get("ok")), str(reply.get("error", "ok"))
 
 
-def direct_add_subtitle(host: str, url: str, lang: str | None, label: str | None) -> tuple[bool, str]:
-    """Προσθέτει υπότιτλο στο βίντεο που παίζει ήδη ο TVmedia Player (από το ίδιο σημείο)."""
+def direct_add_subtitle(host: str, url: str, lang: str | None, label: str | None,
+                        replace: str | None = None) -> tuple[bool, str]:
+    """Προσθέτει υπότιτλο στο βίντεο που παίζει ήδη ο TVmedia Player (από το ίδιο σημείο).
+    replace: URL υποτίτλου που αντικαθίσταται (π.χ. από τη συγχρονισμένη του εκδοχή)."""
     payload = {"url": url}
+    if replace:
+        payload["replace"] = replace
     if lang:
         payload["lang"] = lang
     if label:
@@ -556,7 +561,7 @@ def adb_play_player(address: str, url: str, title: str = "", headers: dict | Non
     extras = {"title": title}
     for name, extra in (("Referer", "referer"), ("Origin", "origin"), ("User-Agent", "user_agent")):
         extras[extra] = (headers or {}).get(name, "")
-    if subtitles:
+    if subtitles is not None:
         extras["subtitles"] = json.dumps(subtitles, ensure_ascii=True)
     for key, value in extras.items():
         if value:
@@ -1515,6 +1520,8 @@ class CastApp:
         ttk.Checkbutton(body, text=t("settings_start_windows"), variable=start_var).pack(anchor="w")
         ttk.Checkbutton(body, text=t("settings_close_tray"), variable=tray_var).pack(anchor="w", pady=(4, 0))
         ttk.Checkbutton(body, text=t("settings_context_menu"), variable=menu_var).pack(anchor="w", pady=(4, 0))
+        subsync_var = tk.BooleanVar(value=cfg.get("subtitle_autosync", True))
+        ttk.Checkbutton(body, text=t("settings_subsync"), variable=subsync_var).pack(anchor="w", pady=(4, 0))
 
         def save():
             values = {
@@ -1522,6 +1529,7 @@ class CastApp:
                 "player": player_var.get(),
                 "close_to_tray": tray_var.get(),
                 "context_menu": menu_var.get(),
+                "subtitle_autosync": subsync_var.get(),
             }
             if tv_var.get() in choices:
                 values["default_tv_address"] = choices[tv_var.get()]
@@ -1978,6 +1986,9 @@ class CastApp:
             self.notify(t("subtitle_no_video"))
             return False, "not_playing"
         host = host_of(address)
+        video = self._local_video_on(host)
+        if video:
+            text = self._auto_sync(video, text)
         url = self._media().publish_subtitle_text(text, name, host)
         ok, error = direct_add_subtitle(host, url, lang, label)
         tv_name = self._tv_entries().get(address, host)
@@ -1992,6 +2003,64 @@ class CastApp:
         self.log(t("subtitle_failed", error=error))
         self.notify(t("subtitle_failed", error=error))
         return False, error
+
+    def _local_video_on(self, host: str) -> str | None:
+        """Το τοπικό αρχείο που παίζει τώρα η TV (αν το σερβίρει αυτό το TVmedia)."""
+        status = direct_status(host) or {}
+        match = re.search(r"/media/([\w-]+)/", str(status.get("url", "")))
+        if not match or self.media_server is None:
+            return None
+        return self.media_server.path_for_token(match.group(1))
+
+    def _auto_sync(self, video: str, text: str) -> str:
+        """Συγχρονίζει τους υπότιτλους με τον ήχο του βίντεο (αν είναι ενεργό στις ρυθμίσεις)."""
+        if not load_config().get("subtitle_autosync", True):
+            return text
+        if subsync.find_ffmpeg() is None:
+            self.log(t("subsync_no_ffmpeg"))
+            return text
+        self.log(t("subsync_running"))
+        self.status(t("subsync_running"))
+        try:
+            result = subsync.sync(video, text)
+        except Exception as exc:
+            self.log(t("subsync_failed", error=exc))
+            return text
+        finally:
+            self.status(t("ready"))
+        if result is None:
+            self.log(t("subsync_unsure"))
+            return text
+        synced, offset, scale, _confidence = result
+        if abs(offset) < 150 and scale == 1.0:
+            self.log(t("subsync_already"))
+            return text
+        shift = f"{'+' if offset >= 0 else '−'}{abs(offset) / 1000:.1f}″"
+        speed = "" if scale == 1.0 else t("subsync_speed", percent=f"{(scale - 1) * 100:+.2f}%")
+        self.log(t("subsync_done", shift=shift, speed=speed))
+        return synced
+
+    def _sync_sidecar_later(self, host: str, source: str, subtitles: list[dict]):
+        """Μετά το Play: συγχρονίζει τον κύριο υπότιτλο ενός τοπικού βίντεο με τον ήχο και τον
+        αντικαθιστά στην TV (η ταινία ξεκινά αμέσως, χωρίς να περιμένει την ανάλυση του ήχου)."""
+        local = [s for s in subtitles if s.get("path")]
+        if not local or not load_config().get("subtitle_autosync", True):
+            return
+        main = next((s for s in local if s.get("lang") == get_language()), local[0])
+
+        def run():
+            try:
+                with open(main["path"], "rb") as f:
+                    text = media_server_decode_subtitle(f.read(6 * 1024 * 1024))
+            except OSError:
+                return
+            synced = self._auto_sync(source, text)
+            if synced is text:
+                return
+            url = self._media().publish_subtitle_text(synced, os.path.basename(main["path"]), host)
+            direct_add_subtitle(host, url, main.get("lang"), main.get("label"), replace=main["url"])
+
+        threading.Thread(target=run, daemon=True).start()
 
     def send_subtitle_file(self, path: str):
         """Δεξί κλικ / drag & drop αρχείου υποτίτλων."""
@@ -2016,13 +2085,18 @@ class CastApp:
                     continue
                 name = os.path.basename(path)
                 lang, label = subtitle_language(os.path.splitext(name)[0])
-                sub = {"url": url, "label": label or os.path.splitext(name)[0]}
+                sub = {"url": url, "label": label or os.path.splitext(name)[0], "path": path}
                 if lang:
                     sub["lang"] = lang
                 result.append(sub)
         if result:
             self.log(t("subtitles_found", names=", ".join(s.get("label") or s.get("lang") or "?" for s in result)))
         return result
+
+    @staticmethod
+    def _for_tv(subtitles: list[dict]) -> list[dict]:
+        """Χωρίς τα τοπικά paths (δεν τα χρειάζεται η TV)."""
+        return [{k: v for k, v in s.items() if k != "path"} for s in subtitles]
 
     def _play_direct(self, host: str, source: str, headers: dict | None, title: str,
                      subtitles: list | None = None):
@@ -2037,7 +2111,12 @@ class CastApp:
         subtitles = self._subtitles_for(source, host, subtitles)
         self.status(t("starting_player"))
         self.progress(85)
-        ok, error = direct_play(host, url, title, headers, subtitles=subtitles)
+        # Για τοπικά αρχεία στέλνουμε πάντα τη λίστα: οι υπότιτλοι από παλιότερη φορά
+        # (links του υπολογιστή που δεν ισχύουν πια) δεν πρέπει να μείνουν στο ιστορικό.
+        tv_subs = self._for_tv(subtitles) if subtitles or os.path.isfile(source) else None
+        ok, error = direct_play(host, url, title, headers, subtitles=tv_subs)
+        if ok and os.path.isfile(source):
+            self._sync_sidecar_later(host, source, subtitles)
         if not ok:
             self.log(t("direct_failed", error=error))
         else:
@@ -2304,7 +2383,10 @@ class CastApp:
 
         subtitles = self._subtitles_for(source, address.rpartition(":")[0], subtitles)
         self.status(t("starting_player"))
-        ok, output = adb_play_player(address, url, title, headers, subtitles=subtitles)
+        tv_subs = self._for_tv(subtitles) if subtitles or os.path.isfile(source) else None
+        ok, output = adb_play_player(address, url, title, headers, subtitles=tv_subs)
+        if ok and os.path.isfile(source):
+            self._sync_sidecar_later(address.rpartition(":")[0], source, subtitles)
         self.log(f"am start: {output}")
         self._report_play(ok, source, url, title)
 

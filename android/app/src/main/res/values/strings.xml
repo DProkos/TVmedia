@@ -33,4 +33,8 @@
     <string name="subtitles_off">Subtitles off</string>
     <string name="subtitles_none">This video has no subtitles</string>
     <string name="subtitle_added">Subtitles added: %1$s</string>
+    <string name="subtitle_sync">Subtitle sync: %1$s
+◀ ▶ earlier / later by 0.25″ · ▲ ▼ by 1″ · OK done</string>
+    <string name="subtitle_sync_external_only">Sync works for subtitles sent from the PC or the extension</string>
+    <string name="subtitle_synced">Subtitles synced with the audio: %1$s</string>
 </resources>

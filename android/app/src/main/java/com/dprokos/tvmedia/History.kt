@@ -38,6 +38,8 @@ data class HistoryEntry(
     val origin: String? = null,
     val userAgent: String? = null,
     val subtitles: List<SubtitleTrack> = emptyList(),
+    /** Συγχρονισμός υποτίτλων: θετικό = εμφανίζονται αργότερα. */
+    val subtitleOffsetMs: Long = 0,
     val positionMs: Long = 0,
     val durationMs: Long = 0,
     val updatedAt: Long = System.currentTimeMillis(),
@@ -64,6 +66,7 @@ data class HistoryEntry(
         putOpt("origin", origin)
         putOpt("userAgent", userAgent)
         if (subtitles.isNotEmpty()) put("subtitles", JSONArray(subtitles.map { it.toJson() }))
+        if (subtitleOffsetMs != 0L) put("subtitleOffsetMs", subtitleOffsetMs)
         put("positionMs", positionMs)
         put("durationMs", durationMs)
         put("updatedAt", updatedAt)
@@ -80,6 +83,7 @@ data class HistoryEntry(
             origin = o.str("origin"),
             userAgent = o.str("userAgent"),
             subtitles = SubtitleTrack.listFromJson(o.optJSONArray("subtitles")?.toString()),
+            subtitleOffsetMs = o.optLong("subtitleOffsetMs"),
             positionMs = o.optLong("positionMs"),
             durationMs = o.optLong("durationMs"),
             updatedAt = o.optLong("updatedAt"),
@@ -117,6 +121,11 @@ class HistoryStore(context: Context) {
                 it
             }
         })
+    }
+
+    @Synchronized
+    fun updateSubtitleOffset(url: String, offsetMs: Long) {
+        save(all().map { if (it.url == url) it.copy(subtitleOffsetMs = offsetMs) else it })
     }
 
     @Synchronized
