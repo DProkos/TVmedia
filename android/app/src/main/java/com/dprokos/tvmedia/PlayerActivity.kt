@@ -29,6 +29,7 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.ui.PlayerView
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
 
 /**
  * Αναπαραγωγή βίντεο. Την ανοίγει το TVmedia του υπολογιστή (μέσω ADB) ή η
@@ -38,6 +39,8 @@ import java.net.URL
  * - Αν πέσει η σύνδεση, ξαναπροσπαθεί μόνη της από το ίδιο σημείο.
  * - Η θέση αποθηκεύεται συνέχεια στο ιστορικό· αν η εφαρμογή κλείσει (Home,
  *   προφύλαξη οθόνης), συνεχίζει από εκεί που ήταν.
+ * - Υπότιτλοι: όσους έστειλε ο υπολογιστής (και όσοι υπάρχουν μέσα στο βίντεο)·
+ *   ανοίγει μόνη της η γλώσσα της TV, και το CC του τηλεχειριστηρίου τους ανάβει/σβήνει.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 class PlayerActivity : Activity() {
@@ -59,6 +62,8 @@ class PlayerActivity : Activity() {
     /** Live μετάδοση καρτέλας: χωρίς ιστορικό/συνέχεια, με μικρό buffer για λίγη καθυστέρηση. */
     private var liveMirror = false
     private var consumedKeyCode = KeyEvent.KEYCODE_UNKNOWN
+    /** Ο υπότιτλος που μόλις στάλθηκε: ανοίγει αυτός, όποια γλώσσα κι αν είναι. */
+    private var pendingSubtitle: String? = null
 
     private val saveProgressTask = object : Runnable {
         override fun run() {
@@ -126,6 +131,7 @@ class PlayerActivity : Activity() {
 
         releasePlayer()
         turnScreenOn()
+        pendingSubtitle = null
         liveMirror = intent.getBooleanExtra(EXTRA_LIVE_MIRROR, false)
         // Στη μετάδοση καρτέλας τα controls δεν χρειάζονται (εμφανίζονται με το OK).
         playerView.controllerAutoShow = !liveMirror
@@ -138,6 +144,8 @@ class PlayerActivity : Activity() {
             referer = intent.getStringExtra(EXTRA_REFERER) ?: previous?.referer,
             origin = intent.getStringExtra(EXTRA_ORIGIN) ?: previous?.origin,
             userAgent = intent.getStringExtra(EXTRA_USER_AGENT) ?: previous?.userAgent,
+            subtitles = intent.getStringExtra(EXTRA_SUBTITLES)?.let { SubtitleTrack.listFromJson(it) }
+                ?: previous?.subtitles ?: emptyList(),
             positionMs = previous?.positionMs ?: 0,
             durationMs = previous?.durationMs ?: 0,
         )
@@ -180,6 +188,11 @@ class PlayerActivity : Activity() {
             builder.setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(2_000, 8_000, 1_000, 1_000).build())
         }
         val p = builder.build()
+        // Υπότιτλοι στη γλώσσα της TV (αλλιώς ελληνικά/αγγλικά), όταν υπάρχουν.
+        val languages = listOf(Locale.getDefault().language, "el", "en").distinct()
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setPreferredTextLanguages(*languages.toTypedArray())
+            .build()
         p.addListener(listener)
         playerView.player = p
         player = p
@@ -206,10 +219,80 @@ class PlayerActivity : Activity() {
             .setUri(req.url)
             .setMediaMetadata(MediaMetadata.Builder().setTitle(req.title).build())
             .apply { mimeType?.let { setMimeType(it) } }
+            .setSubtitleConfigurations(subtitleConfigurations(req.subtitles))
             .build()
         if (resumePositionMs > 0) p.setMediaItem(item, resumePositionMs) else p.setMediaItem(item)
         p.playWhenReady = resumePlayWhenReady
         p.prepare()
+    }
+
+    /** Ο υπότιτλος στη γλώσσα της TV ανοίγει μόνος του· αν δεν υπάρχει, ο πρώτος. */
+    private fun subtitleConfigurations(list: List<SubtitleTrack>): List<MediaItem.SubtitleConfiguration> {
+        if (list.isEmpty()) return emptyList()
+        val tvLanguage = Locale.getDefault().language
+        val preferred = list.indexOfFirst { it.url == pendingSubtitle }.takeIf { it >= 0 }
+            ?: list.indexOfFirst { it.lang == tvLanguage }.takeIf { it >= 0 }
+            ?: list.indexOfFirst { it.lang == "el" }.takeIf { it >= 0 } ?: 0
+        return list.mapIndexed { index, track ->
+            MediaItem.SubtitleConfiguration.Builder(Uri.parse(track.url))
+                .setMimeType(subtitleMimeType(track.url))
+                .setLanguage(track.lang)
+                .setLabel(track.label ?: track.lang)
+                .setId("tvmedia-sub-$index")
+                .setSelectionFlags(if (index == preferred) C.SELECTION_FLAG_DEFAULT else 0)
+                .build()
+        }
+    }
+
+    private fun subtitleMimeType(url: String): String {
+        val path = (Uri.parse(url).path ?: "").lowercase()
+        return when {
+            path.endsWith(".srt") -> MimeTypes.APPLICATION_SUBRIP
+            path.endsWith(".ass") || path.endsWith(".ssa") -> MimeTypes.TEXT_SSA
+            path.endsWith(".ttml") || path.endsWith(".dfxp") || path.endsWith(".xml") -> MimeTypes.APPLICATION_TTML
+            else -> MimeTypes.TEXT_VTT  // .vtt, και όσα βρήκε η επέκταση χωρίς κατάληξη ("WEBVTT")
+        }
+    }
+
+    /** Νέος υπότιτλος στο βίντεο που παίζει: συνεχίζει από το ίδιο σημείο και τον ανοίγει. */
+    private fun addSubtitleTrack(track: SubtitleTrack): Boolean {
+        val req = request ?: return false
+        if (liveMirror) return false
+        val subtitles = (req.subtitles.filter { it.url != track.url } + track).takeLast(20)
+        val updated = req.copy(subtitles = subtitles)
+        request = updated
+        store.put(updated.copy(positionMs = store.find(req.url)?.positionMs ?: req.positionMs))
+        val p = player
+        if (p != null && mimeResolved) {
+            resumePositionMs = if (p.isCurrentMediaItemLive) 0 else p.currentPosition.coerceAtLeast(0)
+            resumePlayWhenReady = p.playWhenReady
+            pendingSubtitle = track.url
+            // Ανοίγει ο υπότιτλος που στάλθηκε, ακόμα κι αν είναι σε άλλη γλώσσα από της TV.
+            val languages = listOfNotNull(track.lang, Locale.getDefault().language, "el", "en").distinct()
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .setPreferredTextLanguages(*(if (track.lang == null) emptyList() else languages).toTypedArray())
+                .setSelectUndeterminedTextLanguage(track.lang == null)
+                .build()
+            prepare(p, updated)
+        }
+        showMessage(getString(R.string.subtitle_added, track.label ?: track.lang ?: ""), autoHideMs = 3_000)
+        return true
+    }
+
+    /** Κουμπί CC: ανάβει/σβήνει τους υπότιτλους. */
+    private fun toggleSubtitles(p: ExoPlayer): Boolean {
+        val hasText = p.currentTracks.groups.any { it.type == C.TRACK_TYPE_TEXT }
+        if (!hasText) {
+            showMessage(getString(R.string.subtitles_none), autoHideMs = 2_500)
+            return true
+        }
+        val disabled = C.TRACK_TYPE_TEXT in p.trackSelectionParameters.disabledTrackTypes
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !disabled)
+            .build()
+        showMessage(getString(if (disabled) R.string.subtitles_on else R.string.subtitles_off), autoHideMs = 2_500)
+        return true
     }
 
     private fun releasePlayer() {
@@ -374,6 +457,7 @@ class PlayerActivity : Activity() {
                     } else {
                         false
                     }
+                KeyEvent.KEYCODE_CAPTIONS -> p != null && toggleSubtitles(p)
                 else -> false
             }
             if (handled) {
@@ -466,6 +550,13 @@ class PlayerActivity : Activity() {
                 .put("mirror", activity.liveMirror)
         }
 
+        /** Υπότιτλος από τον υπολογιστή για το βίντεο που παίζει. Στο main thread. */
+        fun addSubtitle(track: SubtitleTrack): Boolean {
+            val activity = current?.get() ?: return false
+            if (activity.isFinishing) return false
+            return activity.addSubtitleTrack(track)
+        }
+
         /** Εντολή από τον υπολογιστή: toggle / play / pause. Στο main thread. */
         fun control(action: String): Boolean {
             val player = current?.get()?.player ?: return false
@@ -486,6 +577,7 @@ class PlayerActivity : Activity() {
         const val EXTRA_MIME = "mime"
         const val EXTRA_START_OVER = "start_over"
         const val EXTRA_LIVE_MIRROR = "live_mirror"
+        const val EXTRA_SUBTITLES = "subtitles"
 
         private const val SAVE_INTERVAL_MS = 10_000L
         private const val SEEK_BACK_MS = 10_000L

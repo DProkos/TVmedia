@@ -130,5 +130,41 @@
   },
   "tvNone": {
     "message": "No TV found — press ↻"
+  },
+  "subsTitle": {
+    "message": "Subtitles"
+  },
+  "subsHint": {
+    "message": "They're sent along with the video, and the TV turns on subtitles in its own language. “To TV” adds them to the video that's already playing, even from a file. Turn them on or off with CC on the remote."
+  },
+  "subsSave": {
+    "message": "Save"
+  },
+  "subsSaveTitle": {
+    "message": "Download as .srt — give it the same name as the video you downloaded"
+  },
+  "subsSaved": {
+    "message": "Subtitles saved."
+  },
+  "subsSaveFailed": {
+    "message": "Couldn't save the subtitles."
+  },
+  "subsToTv": {
+    "message": "To TV"
+  },
+  "subsToTvTitle": {
+    "message": "Add these subtitles to the video playing on the TV now"
+  },
+  "subsSent": {
+    "message": "Subtitles added to the video on “{tv}”."
+  },
+  "subsNotPlaying": {
+    "message": "No video is playing on any TV. Start the video first."
+  },
+  "subsOldPlayer": {
+    "message": "The TV's player is out of date. Send a video over ADB to update it."
+  },
+  "subsFetchFailed": {
+    "message": "Couldn't download the subtitles from the page."
   }
 }

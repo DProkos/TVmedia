@@ -33,7 +33,7 @@ from PIL import Image
 
 import winintegration
 from i18n import LANGUAGES, get_language, set_language, system_language, t
-from media_server import MediaServer
+from media_server import MediaServer, decode_subtitle as media_server_decode_subtitle
 import ui_widgets as ui
 
 try:
@@ -42,7 +42,7 @@ except Exception:  # χωρίς drag & drop αν λείπει η βιβλιοθ�
     TkinterDnD = None
 
 APP_NAME = "TVmedia"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 
 VLC_PACKAGE_ACTIVITY = "org.videolan.vlc/org.videolan.vlc.gui.video.VideoPlayerActivity"
 VLC_PACKAGE_NAME = "org.videolan.vlc"
@@ -52,7 +52,7 @@ VLC_PACKAGE_NAME = "org.videolan.vlc"
 # είναι μικρότερο από αυτό.
 PLAYER_PACKAGE = "com.dprokos.tvmedia"
 PLAYER_ACTIVITY = f"{PLAYER_PACKAGE}/.PlayerActivity"
-PLAYER_VERSION_CODE = 5
+PLAYER_VERSION_CODE = 7
 DEFAULT_ADB_PORT = 5555
 
 # Επίσημο, σταθερό mirror του VideoLAN που πάντα δείχνει στην τελευταία έκδοση
@@ -341,11 +341,13 @@ def _am_start(address: str, shell_cmd: str, timeout: int) -> tuple[bool, str]:
     return ok and not failed, output or "OK"
 
 
-def adb_play_vlc(address: str, url: str, timeout: int = 30) -> tuple[bool, str]:
+def adb_play_vlc(address: str, url: str, timeout: int = 30, subtitle: str | None = None) -> tuple[bool, str]:
     shell_cmd = (
         f"am start -n {VLC_PACKAGE_ACTIVITY} "
         f"-a android.intent.action.VIEW -d {shell_quote(url)} -t 'video/*'"
     )
+    if subtitle:  # το VLC δέχεται έναν υπότιτλο
+        shell_cmd += f" --es subtitles_location {shell_quote(subtitle)}"
     return _am_start(address, shell_cmd, timeout)
 
 
@@ -426,12 +428,27 @@ def direct_player_info(host: str, timeout: float = 1.5) -> dict | None:
 
 
 def direct_play(host: str, url: str, title: str = "", headers: dict | None = None,
-                live_mirror: bool = False) -> tuple[bool, str]:
+                live_mirror: bool = False, subtitles: list | None = None) -> tuple[bool, str]:
     payload = {"url": url, "title": title, "live_mirror": live_mirror}
+    if subtitles:
+        payload["subtitles"] = subtitles
     for name, key in (("Referer", "referer"), ("Origin", "origin"), ("User-Agent", "user_agent")):
         if headers and headers.get(name):
             payload[key] = headers[name]
     reply = _direct_request(host, "/play", payload, timeout=10)
+    if reply is None:
+        return False, "no response"
+    return bool(reply.get("ok")), str(reply.get("error", "ok"))
+
+
+def direct_add_subtitle(host: str, url: str, lang: str | None, label: str | None) -> tuple[bool, str]:
+    """Προσθέτει υπότιτλο στο βίντεο που παίζει ήδη ο TVmedia Player (από το ίδιο σημείο)."""
+    payload = {"url": url}
+    if lang:
+        payload["lang"] = lang
+    if label:
+        payload["label"] = label
+    reply = _direct_request(host, "/subtitle", payload, timeout=8)
     if reply is None:
         return False, "no response"
     return bool(reply.get("ok")), str(reply.get("error", "ok"))
@@ -529,7 +546,8 @@ def adb_wake(address: str):
 
 
 def adb_play_player(address: str, url: str, title: str = "", headers: dict | None = None,
-                    live_mirror: bool = False, timeout: int = 30) -> tuple[bool, str]:
+                    live_mirror: bool = False, timeout: int = 30,
+                    subtitles: list | None = None) -> tuple[bool, str]:
     """Ανοίγει το βίντεο στον TVmedia Player. Ο player στέλνει ο ίδιος τα headers
     (Referer κλπ.), οπότε δεν χρειάζεται το proxy του υπολογιστή."""
     parts = [f"am start -n {PLAYER_ACTIVITY} -a android.intent.action.VIEW -d {shell_quote(url)}"]
@@ -538,6 +556,8 @@ def adb_play_player(address: str, url: str, title: str = "", headers: dict | Non
     extras = {"title": title}
     for name, extra in (("Referer", "referer"), ("Origin", "origin"), ("User-Agent", "user_agent")):
         extras[extra] = (headers or {}).get(name, "")
+    if subtitles:
+        extras["subtitles"] = json.dumps(subtitles, ensure_ascii=True)
     for key, value in extras.items():
         if value:
             parts.append(f"--es {key} {shell_quote(value)}")
@@ -631,9 +651,9 @@ def _make_control_handler(app: "CastApp"):
         def do_OPTIONS(self):
             self._reply(204 if self._origin_allowed() else 403)
 
-        def _read_json(self) -> dict:
+        def _read_json(self, limit: int = 64 * 1024) -> dict:
             try:
-                length = min(int(self.headers.get("Content-Length", 0) or 0), 64 * 1024)
+                length = min(int(self.headers.get("Content-Length", 0) or 0), limit)
                 data = json.loads(self.rfile.read(length) or b"{}")
                 return data if isinstance(data, dict) else {}
             except Exception:
@@ -713,6 +733,20 @@ def _make_control_handler(app: "CastApp"):
                 app.ui_queue.put(lambda: app.install_player(target))
                 self._reply(200, {"ok": True})
                 return
+            if self.path == "/subtitle":  # υπότιτλοι από την επέκταση στο βίντεο που παίζει
+                if not self._origin_allowed():
+                    self._reply(403, {"ok": False, "error": "forbidden"})
+                    return
+                data = self._read_json(limit=6 * 1024 * 1024)
+                text = data.get("text")
+                if not isinstance(text, str) or not text.strip():
+                    self._reply(400, {"ok": False, "error": "no text"})
+                    return
+                clean = lambda key, n: re.sub(r"[\r\n]", " ", str(data.get(key) or "")).strip()[:n] or None
+                ok, info = app.send_subtitle(text, clean("name", 120) or "subtitles", clean("lang", 8),
+                                             clean("label", 60), self._target(data))
+                self._reply(200 if ok else 409, {"ok": ok, "tv": info} if ok else {"ok": False, "error": info})
+                return
             if self.path != "/play":
                 self._reply(404, {"ok": False, "error": "not found"})
                 return
@@ -740,7 +774,8 @@ def _make_control_handler(app: "CastApp"):
 
             title = str(data.get("title", "")).strip()[:200]
             target = self._target(data)
-            app.ui_queue.put(lambda: app.receive_external_source(url, headers, title, target))
+            subtitles = clean_subtitles(data.get("subtitles"))
+            app.ui_queue.put(lambda: app.receive_external_source(url, headers, title, target, subtitles))
             self._reply(200, {"ok": True})
 
     return ControlHandler
@@ -750,6 +785,74 @@ def _make_control_handler(app: "CastApp"):
 
 def is_url(text: str) -> bool:
     return text.lower().startswith(("http://", "https://", "rtsp://", "rtmp://"))
+
+
+# ---------- Υπότιτλοι ----------
+
+SUBTITLE_EXTENSIONS = winintegration.SUBTITLE_EXTENSIONS
+_SUBTITLE_LANGUAGES = (
+    ("el", "Ελληνικά", r"el|gr|gre|ell|greek|ellinika|ελληνικα|ελληνικά"),
+    ("en", "English", r"en|eng|english"),
+    ("es", "Español", r"es|spa|spanish"),
+    ("fr", "Français", r"fr|fre|fra|french"),
+    ("de", "Deutsch", r"de|ger|deu|german"),
+    ("it", "Italiano", r"it|ita|italian"),
+    ("tr", "Türkçe", r"tr|tur|turkish"),
+)
+
+
+def subtitle_language(text: str) -> tuple[str | None, str | None]:
+    """(κωδικός, όνομα) γλώσσας από όνομα αρχείου ή ετικέτα, π.χ. "Movie.el.srt" → ("el", "Ελληνικά")."""
+    for code, label, words in _SUBTITLE_LANGUAGES:
+        if re.search(rf"(^|[^a-zα-ω])({words})([^a-zα-ω]|$)", text, re.IGNORECASE):
+            return code, label
+    return None, None
+
+
+def is_subtitle_file(path: str) -> bool:
+    return os.path.splitext(path)[1].lower() in SUBTITLE_EXTENSIONS and os.path.isfile(path)
+
+
+def find_local_subtitles(video_path: str) -> list[str]:
+    """Αρχεία υποτίτλων για ένα τοπικό βίντεο: με το ίδιο όνομα (Ταινία.srt, Ταινία.el.srt,
+    Ταινία_greek.srt) ή, αν είναι το μόνο βίντεο του φακέλου, όλοι οι υπότιτλοι του φακέλου."""
+    folder = os.path.dirname(os.path.abspath(video_path))
+    stem = os.path.splitext(os.path.basename(video_path))[0].lower()
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return []
+    videos = [n for n in names if os.path.splitext(n)[1].lower() in winintegration.VIDEO_EXTENSIONS]
+    found = []
+    for name in sorted(names):
+        base, ext = os.path.splitext(name)
+        if ext.lower() not in SUBTITLE_EXTENSIONS:
+            continue
+        base = base.lower()
+        same_name = base == stem or (base.startswith(stem) and base[len(stem):len(stem) + 1] in (".", "_"))
+        if same_name or len(videos) == 1:
+            found.append(os.path.join(folder, name))
+    return found[:10]
+
+
+def clean_subtitles(items) -> list[dict]:
+    """Υπότιτλοι από την επέκταση: [{url, lang, label}] — μόνο http(s), με όρια μεγέθους."""
+    result = []
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("url", "")).strip()
+        if not url.lower().startswith(("http://", "https://")) or len(url) > 2000 or any(c in url for c in "\r\n"):
+            continue
+        sub = {"url": url}
+        for key, limit in (("lang", 8), ("label", 60)):
+            value = str(item.get(key) or "").strip()
+            if value and "\r" not in value and "\n" not in value:
+                sub[key] = value[:limit]
+        result.append(sub)
+        if len(result) >= 20:
+            break
+    return result
 
 
 def url_works_without_headers(url: str) -> bool:
@@ -1244,6 +1347,9 @@ class CastApp:
 
     def _on_drop(self, event):
         items = self.root.tk.splitlist(event.data)
+        if items and is_subtitle_file(items[0]):
+            self.send_subtitle_file(items[0])
+            return event.action
         if items and os.path.isfile(items[0]):
             source = items[0]
         else:
@@ -1353,7 +1459,7 @@ class CastApp:
     def _sync_context_menu(self):
         try:
             if load_config().get("context_menu", True):
-                winintegration.register_context_menu(t("context_menu_label"))
+                winintegration.register_context_menu(t("context_menu_label"), t("context_menu_subtitle_label"))
             else:
                 winintegration.unregister_context_menu()
         except OSError as exc:
@@ -1540,7 +1646,10 @@ class CastApp:
         }
 
     def receive_external_source(self, source: str, headers: dict | None = None, title: str = "",
-                                target: str | None = None):
+                                target: str | None = None, subtitles: list | None = None):
+        if is_subtitle_file(source):  # δεξί κλικ σε υπότιτλο: πάει στο βίντεο που παίζει
+            self.send_subtitle_file(source)
+            return
         if os.path.isfile(source):
             self._log_detail(t("received_file", path=source))
         elif is_url(source):
@@ -1557,9 +1666,9 @@ class CastApp:
         self.url_entry.insert(0, source)
         if target:  # η TV που διάλεξε ο χρήστης στην επέκταση
             update_config(last_address=target)
-            self._start_play(target, source, headers, title)
+            self._start_play(target, source, headers, title, subtitles)
             return
-        self.resolve_target(source, lambda address: self._start_play(address, source, headers, title))
+        self.resolve_target(source, lambda address: self._start_play(address, source, headers, title, subtitles))
 
     def install_player(self, target: str | None = None):
         """Εγκατάσταση/ενημέρωση του TVmedia Player σε μια TV (μενού ή επέκταση)."""
@@ -1715,12 +1824,13 @@ class CastApp:
         else:
             self.resolve_target(source, lambda addr: self._start_play(addr, source))
 
-    def _start_play(self, address: str, source: str, headers: dict | None = None, title: str = ""):
+    def _start_play(self, address: str, source: str, headers: dict | None = None, title: str = "",
+                    subtitles: list | None = None):
         if self.busy.is_set():
             self.status_var.set(t("busy_skip"))
             return
         self._set_address(address)
-        self._start_task(self._play_worker, address, source, headers, title)
+        self._start_task(self._play_worker, address, source, headers, title, subtitles)
 
     def stop_vlc(self):
         if self.busy.is_set():
@@ -1753,7 +1863,7 @@ class CastApp:
     def _media(self) -> MediaServer:
         with self._media_lock:
             if self.media_server is None:
-                self.media_server = MediaServer()
+                self.media_server = MediaServer(secret=self.ipc_token)
             return self.media_server
 
     # ---------- Wake-on-LAN (TV σε βαθιά αδράνεια, με κλειστό WiFi/δίκτυο) ----------
@@ -1837,7 +1947,85 @@ class CastApp:
         """Τι κερδίζεις με ενεργό ADB στην TV και πώς ενεργοποιείται."""
         messagebox.showinfo(t("adb_needed_title"), t("adb_why_body"), parent=self.root)
 
-    def _play_direct(self, host: str, source: str, headers: dict | None, title: str):
+    # ---------- Υπότιτλοι στο βίντεο που παίζει ήδη ----------
+
+    def _playing_tv(self, target: str | None = None) -> str | None:
+        """Η TV που παίζει τώρα βίντεο στον TVmedia Player: πρώτα αυτή που διάλεξε ο χρήστης,
+        μετά η τελευταία που χρησιμοποιήθηκε, μετά οι υπόλοιπες."""
+        cfg = load_config()
+        order = [target, cfg.get("last_address"), cfg.get("default_tv_address"), *self._tv_entries()]
+        seen = set()
+        for address in order:
+            if not address or address in seen:
+                continue
+            seen.add(address)
+            status = direct_status(host_of(address), timeout=1.5)
+            if status and status.get("state") in ("playing", "paused", "buffering") and not status.get("mirror"):
+                return address
+        return None
+
+    def send_subtitle(self, text: str, name: str, lang: str | None = None, label: str | None = None,
+                      target: str | None = None) -> tuple[bool, str]:
+        """Στέλνει υπότιτλους στην TV που παίζει βίντεο. (ok, όνομα TV ή σφάλμα). Μπλοκάρει: από thread."""
+        stem = os.path.splitext(name)[0]
+        if not lang:
+            lang, guessed = subtitle_language(stem)
+            label = label or guessed
+        label = label or stem
+        address = self._playing_tv(target)
+        if address is None:
+            self.log(t("subtitle_no_video"))
+            self.notify(t("subtitle_no_video"))
+            return False, "not_playing"
+        host = host_of(address)
+        url = self._media().publish_subtitle_text(text, name, host)
+        ok, error = direct_add_subtitle(host, url, lang, label)
+        tv_name = self._tv_entries().get(address, host)
+        if ok:
+            self.log(t("subtitle_sent", label=label, tv=tv_name))
+            self.notify(t("subtitle_sent", label=label, tv=tv_name))
+            return True, tv_name
+        if "404" in error:  # παλιός player χωρίς αυτή τη λειτουργία
+            self.log(t("subtitle_old_player"))
+            self.notify(t("subtitle_old_player"))
+            return False, "old_player"
+        self.log(t("subtitle_failed", error=error))
+        self.notify(t("subtitle_failed", error=error))
+        return False, error
+
+    def send_subtitle_file(self, path: str):
+        """Δεξί κλικ / drag & drop αρχείου υποτίτλων."""
+        self._log_detail(t("received_subtitle", path=path))
+        try:
+            with open(path, "rb") as f:
+                data = f.read(6 * 1024 * 1024)
+        except OSError as exc:
+            self.log(t("subtitle_failed", error=exc))
+            return
+        text = media_server_decode_subtitle(data)
+        threading.Thread(target=self.send_subtitle, args=(text, os.path.basename(path)), daemon=True).start()
+
+    def _subtitles_for(self, source: str, tv_host: str, subtitles: list | None) -> list[dict]:
+        """Οι υπότιτλοι που πάνε στην TV: της επέκτασης, ή για τοπικό αρχείο όσοι
+        βρίσκονται δίπλα του (σερβίρονται από τον υπολογιστή σε UTF-8)."""
+        result = list(subtitles or [])
+        if os.path.isfile(source):
+            for path in find_local_subtitles(source):
+                url = self._media().publish_subtitle(path, tv_host)
+                if not url:
+                    continue
+                name = os.path.basename(path)
+                lang, label = subtitle_language(os.path.splitext(name)[0])
+                sub = {"url": url, "label": label or os.path.splitext(name)[0]}
+                if lang:
+                    sub["lang"] = lang
+                result.append(sub)
+        if result:
+            self.log(t("subtitles_found", names=", ".join(s.get("label") or s.get("lang") or "?" for s in result)))
+        return result
+
+    def _play_direct(self, host: str, source: str, headers: dict | None, title: str,
+                     subtitles: list | None = None):
         self.log(t("direct_sending", host=host))
         self._ensure_can_open(host)
         if os.path.isfile(source):
@@ -1846,9 +2034,10 @@ class CastApp:
             title = title or os.path.splitext(os.path.basename(source))[0]
         else:
             url = source
+        subtitles = self._subtitles_for(source, host, subtitles)
         self.status(t("starting_player"))
         self.progress(85)
-        ok, error = direct_play(host, url, title, headers)
+        ok, error = direct_play(host, url, title, headers, subtitles=subtitles)
         if not ok:
             self.log(t("direct_failed", error=error))
         else:
@@ -1945,7 +2134,8 @@ class CastApp:
         self._remember_mac(address)
         return address
 
-    def _play_worker(self, address: str, source: str, headers: dict | None = None, title: str = ""):
+    def _play_worker(self, address: str, source: str, headers: dict | None = None, title: str = "",
+                     subtitles: list | None = None):
         if not os.path.isfile(source) and looks_like_web_page(source, headers):
             self.log(t("web_page_not_video"))
             self.status(t("web_page_status"))
@@ -1954,7 +2144,7 @@ class CastApp:
         self.log(t("play_to", address=address))
         host = self._find_direct(address)
         if host:
-            self._play_direct(host, source, headers, title)
+            self._play_direct(host, source, headers, title, subtitles)
             return
         target = address
         address = self._connect(address)
@@ -1971,9 +2161,9 @@ class CastApp:
         self.progress(85)
 
         if player == "tvmedia":
-            self._play_with_player(address, source, headers, title)
+            self._play_with_player(address, source, headers, title, subtitles)
         else:
-            self._play_with_vlc(address, source, headers)
+            self._play_with_vlc(address, source, headers, subtitles)
 
     # ---------- Player στην TV (TVmedia Player ή VLC) ----------
 
@@ -2103,7 +2293,8 @@ class CastApp:
         adb_shell(address, f"appops set {PLAYER_PACKAGE} SYSTEM_ALERT_WINDOW allow")
         return True
 
-    def _play_with_player(self, address: str, source: str, headers: dict | None, title: str):
+    def _play_with_player(self, address: str, source: str, headers: dict | None, title: str,
+                          subtitles: list | None = None):
         if os.path.isfile(source):
             url = self._media().publish(source, address.rpartition(":")[0])
             self.log(t("serving_file", url=url))
@@ -2111,12 +2302,13 @@ class CastApp:
         else:
             url = source
 
+        subtitles = self._subtitles_for(source, address.rpartition(":")[0], subtitles)
         self.status(t("starting_player"))
-        ok, output = adb_play_player(address, url, title, headers)
+        ok, output = adb_play_player(address, url, title, headers, subtitles=subtitles)
         self.log(f"am start: {output}")
         self._report_play(ok, source, url, title)
 
-    def _play_with_vlc(self, address: str, source: str, headers: dict | None):
+    def _play_with_vlc(self, address: str, source: str, headers: dict | None, subtitles: list | None = None):
         if os.path.isfile(source):
             url = self._media().publish(source, address.rpartition(":")[0])
             self.log(t("serving_file", url=url))
@@ -2133,8 +2325,12 @@ class CastApp:
         adb_stop_vlc(address)
         self.progress(90)
 
+        subtitles = self._subtitles_for(source, address.rpartition(":")[0], subtitles)
+        # Το VLC παίρνει έναν: προτιμάμε τη γλώσσα του προγράμματος.
+        preferred = next((s for s in subtitles if s.get("lang") == get_language()), None)
+        subtitle = (preferred or (subtitles[0] if subtitles else {})).get("url")
         self.status(t("starting_vlc"))
-        ok, output = adb_play_vlc(address, url)
+        ok, output = adb_play_vlc(address, url, subtitle=subtitle)
         self.log(f"am start: {output}")
         self._report_play(ok, source, url)
 

@@ -5,6 +5,31 @@ import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** Αρχείο υποτίτλων που παίζει μαζί με το βίντεο (το βρήκε η επέκταση ή το TVmedia του υπολογιστή). */
+data class SubtitleTrack(val url: String, val lang: String? = null, val label: String? = null) {
+    fun toJson(): JSONObject = JSONObject().put("url", url).putOpt("lang", lang).putOpt("label", label)
+
+    companion object {
+        fun listFromJson(text: String?): List<SubtitleTrack> = try {
+            val array = JSONArray(text ?: "[]")
+            (0 until array.length()).mapNotNull { i ->
+                val o = array.optJSONObject(i) ?: return@mapNotNull null
+                val url = o.optString("url").trim()
+                if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) return@mapNotNull null
+                SubtitleTrack(
+                    url = url,
+                    lang = o.optString("lang").takeIf { it.isNotBlank() },
+                    label = o.optString("label").takeIf { it.isNotBlank() },
+                )
+            }.take(20)
+        } catch (e: Exception) {
+            emptyList()
+        }
+
+        fun listToJson(list: List<SubtitleTrack>): String = JSONArray(list.map { it.toJson() }).toString()
+    }
+}
+
 /** Ένα βίντεο του ιστορικού, μαζί με ό,τι χρειάζεται για να ξαναπαίξει. */
 data class HistoryEntry(
     val url: String,
@@ -12,6 +37,7 @@ data class HistoryEntry(
     val referer: String? = null,
     val origin: String? = null,
     val userAgent: String? = null,
+    val subtitles: List<SubtitleTrack> = emptyList(),
     val positionMs: Long = 0,
     val durationMs: Long = 0,
     val updatedAt: Long = System.currentTimeMillis(),
@@ -37,6 +63,7 @@ data class HistoryEntry(
         putOpt("referer", referer)
         putOpt("origin", origin)
         putOpt("userAgent", userAgent)
+        if (subtitles.isNotEmpty()) put("subtitles", JSONArray(subtitles.map { it.toJson() }))
         put("positionMs", positionMs)
         put("durationMs", durationMs)
         put("updatedAt", updatedAt)
@@ -52,6 +79,7 @@ data class HistoryEntry(
             referer = o.str("referer"),
             origin = o.str("origin"),
             userAgent = o.str("userAgent"),
+            subtitles = SubtitleTrack.listFromJson(o.optJSONArray("subtitles")?.toString()),
             positionMs = o.optLong("positionMs"),
             durationMs = o.optLong("durationMs"),
             updatedAt = o.optLong("updatedAt"),

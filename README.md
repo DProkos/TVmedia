@@ -18,6 +18,7 @@ The app, the TV player, the extension and the installer are available in **Engli
 
 - **Play on TV**: video links, local files (drag & drop, or right-click → *Play to TV (TVmedia)*), or links from the extension.
 - **Your TVs at a glance**: each TV is drawn as a small screen with what it's playing, the progress, and pause/stop buttons.
+- **Subtitles**: the extension finds the page's subtitles and sends them with the video; a local video takes the subtitle files next to it (`Movie.srt`, `Movie.el.srt`). You can also add subtitles to a video that's already playing: right-click a subtitle file → *Subtitles to TV (TVmedia)*, or **To TV** in the extension.
 - **Tab casting**: when a site has no direct link, the extension captures the tab (picture and sound) and shows it on the TV with a delay of a couple of seconds.
 - **Works without ADB**: once TVmedia Player is on the TV, the app sends straight to it over your network.
 - **Wakes the TV** from standby (over ADB, and with Wake-on-LAN where the TV supports it).
@@ -57,7 +58,7 @@ In the app, a TV that works without ADB shows **"No ADB ⓘ"**; click it for det
 
 **Language:** the app starts in your Windows language. Switch it from the **Language / Γλώσσα** menu. The extension and the TV player follow the browser's and the TV's language.
 
-**Settings:** default TV or ask every time, start with Windows, keep running in the tray when closed, right-click *Play to TV (TVmedia)* for video files, and the TV player (TVmedia Player or VLC).
+**Settings:** default TV or ask every time, start with Windows, keep running in the tray when closed, right-click *Play to TV (TVmedia)* for video and subtitle files, and the TV player (TVmedia Player or VLC).
 
 ### Browser extension
 
@@ -67,14 +68,16 @@ In the app, a TV that works without ADB shows **"No ADB ⓘ"**; click it for det
    - choose the TV from the **TV:** list at the top;
    - **▶ Play on TV** sends a link found on the page;
    - **▶ Find the video and send it to the TV** starts the page's player and picks up its link;
-   - **📺 Cast the tab to the TV** shows the whole tab on the TV when there's no usable link.
+   - **📺 Cast the tab to the TV** shows the whole tab on the TV when there's no usable link;
+   - under **Subtitles**, **To TV** adds them to the video already playing on the TV, and **Save** downloads them as `.srt`. Give the file the same name as a video you downloaded, and TVmedia will find it when you send that video.
 
 TVmedia must be running for the extension to work. The extension only talks to `127.0.0.1:8765`, and the app rejects requests coming from websites.
 
 ### TVmedia Player on the TV
 
 - The home screen lists recent videos. **OK** plays, **long-press OK** or **Menu** gives *Continue from…*, *Start over* and *Remove*.
-- While playing: **◀** back 10 s, **▶** forward 30 s, **OK** pause, **Back** shows or hides the controls.
+- While playing: **◀** back 10 s, **▶** forward 30 s, **OK** pause, **Back** shows or hides the controls, **CC** turns subtitles on or off.
+- Subtitles in the TV's language turn on by themselves. The subtitles button in the controls switches language.
 
 ## Troubleshooting
 

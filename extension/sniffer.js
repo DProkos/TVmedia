@@ -2,7 +2,8 @@
 // όπως το hls.js κατεβάζουν το HLS playlist με XHR/fetch, συχνά από URL χωρίς
 // κατάληξη .m3u8 και με άσχετο Content-Type, οπότε το webRequest δεν το
 // αναγνωρίζει. Εδώ κοιτάμε μόνο τα πρώτα bytes κάθε απάντησης κειμένου: αν
-// ξεκινά με "#EXTM3U" είναι playlist και το αναφέρουμε στο relay.js.
+// ξεκινά με "#EXTM3U" είναι playlist και το αναφέρουμε στο relay.js. Το ίδιο
+// για υπότιτλους WebVTT ("WEBVTT"), που επίσης έρχονται συχνά χωρίς κατάληξη.
 (() => {
   if (window.__tvmediaSniffer) return;
   window.__tvmediaSniffer = true;
@@ -10,7 +11,7 @@
   const MAX_BYTES = 2 * 1024 * 1024; // μεγάλες απαντήσεις είναι κομμάτια βίντεο, όχι playlists
   const seen = new Set();
 
-  function report(url) {
+  function report(url, kind) {
     try {
       url = new URL(url, location.href).href;
     } catch {
@@ -18,13 +19,14 @@
     }
     if (!/^https?:/i.test(url) || seen.has(url)) return;
     seen.add(url);
-    window.postMessage({ __tvmedia: "playlist", url }, "*");
+    window.postMessage({ __tvmedia: kind, url }, "*");
   }
 
   function check(url, head) {
-    if (typeof head === "string" && head.replace(/^﻿/, "").trimStart().startsWith("#EXTM3U")) {
-      report(url);
-    }
+    if (typeof head !== "string") return;
+    head = head.replace(/^\uFEFF/, "").trimStart();
+    if (head.startsWith("#EXTM3U")) report(url, "playlist");
+    else if (head.startsWith("WEBVTT")) report(url, "subtitle");
   }
 
   const xhrOpen = XMLHttpRequest.prototype.open;

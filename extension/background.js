@@ -45,6 +45,27 @@ async function updateBadge(tabId, count) {
   }
 }
 
+// ---------- Υπότιτλοι ----------
+// Αρχεία υποτίτλων που φόρτωσε ο player (συνήθως μόνο η γλώσσα που είναι ενεργή).
+// Κρατιούνται χωριστά από τα βίντεο, στο subs_<tabId>, και πάνε μαζί με το βίντεο στην TV.
+const subsKey = (tabId) => `subs_${tabId}`;
+const SUBTITLE_URL_RE = /\.(vtt|srt|ass|ssa|ttml|dfxp)(\?|#|$)/i;
+const SUBTITLE_TYPES = ["text/vtt", "application/x-subrip", "text/srt", "application/ttml+xml", "text/x-ssa"];
+
+function isSubtitleUrl(url) {
+  return /^https?:/i.test(url) && SUBTITLE_URL_RE.test(url);
+}
+
+function addSubtitle(tabId, url, origin) {
+  enqueue(async () => {
+    const data = await chrome.storage.session.get(subsKey(tabId));
+    const subs = data[subsKey(tabId)] || [];
+    if (subs.some((s) => s.url === url) || subs.length >= 30) return;
+    subs.push({ url, origin: origin && origin !== "null" ? origin : undefined });
+    await chrome.storage.session.set({ [subsKey(tabId)]: subs });
+  });
+}
+
 function addLink(tabId, url, origin) {
   enqueue(async () => {
     const data = await chrome.storage.session.get(key(tabId));
@@ -62,6 +83,8 @@ chrome.webRequest.onBeforeRequest.addListener(
   (details) => {
     if (details.tabId >= 0 && isVideoUrl(details.url)) {
       addLink(details.tabId, details.url, details.initiator);
+    } else if (details.tabId >= 0 && isSubtitleUrl(details.url)) {
+      addSubtitle(details.tabId, details.url, details.initiator);
     }
   },
   { urls: ["<all_urls>"] }
@@ -71,13 +94,15 @@ chrome.webRequest.onBeforeRequest.addListener(
 // — τότε το αναγνωρίζουμε από το Content-Type της απάντησης.
 chrome.webRequest.onHeadersReceived.addListener(
   (details) => {
-    if (details.tabId < 0 || isVideoUrl(details.url) || !/^https?:/i.test(details.url)) {
+    if (details.tabId < 0 || isVideoUrl(details.url) || isSubtitleUrl(details.url) || !/^https?:/i.test(details.url)) {
       return;
     }
     const header = (details.responseHeaders || []).find((h) => h.name.toLowerCase() === "content-type");
     const type = (header?.value || "").split(";")[0].trim().toLowerCase();
     if (VIDEO_TYPES.includes(type)) {
       addLink(details.tabId, details.url, details.initiator);
+    } else if (SUBTITLE_TYPES.includes(type)) {
+      addSubtitle(details.tabId, details.url, details.initiator);
     }
   },
   { urls: ["<all_urls>"], types: ["xmlhttprequest", "media", "other"] },
@@ -87,11 +112,12 @@ chrome.webRequest.onHeadersReceived.addListener(
 // Playlists που βρήκε το sniffer.js μέσα στη σελίδα ή σε iframe της. Το origin
 // είναι του frame που τα κατέβασε (για το Referer).
 chrome.runtime.onMessage.addListener((message, sender) => {
-  if (message?.type !== "tvmedia-playlist" || !(sender.tab?.id >= 0)) return;
+  const kind = message?.type;
+  if ((kind !== "tvmedia-playlist" && kind !== "tvmedia-subtitle") || !(sender.tab?.id >= 0)) return;
   const url = String(message.url || "");
-  if (/^https?:\/\//i.test(url)) {
-    addLink(sender.tab.id, url, sender.origin);
-  }
+  if (!/^https?:\/\//i.test(url)) return;
+  if (kind === "tvmedia-subtitle") addSubtitle(sender.tab.id, url, sender.origin);
+  else addLink(sender.tab.id, url, sender.origin);
 });
 
 // ---------- Μετάδοση καρτέλας στην TV ----------
@@ -173,12 +199,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.status === "loading" && changeInfo.url) {
     enqueue(async () => {
-      await chrome.storage.session.remove(key(tabId));
+      await chrome.storage.session.remove([key(tabId), subsKey(tabId)]);
       await updateBadge(tabId, 0);
     });
   }
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
-  enqueue(() => chrome.storage.session.remove(key(tabId)));
+  enqueue(() => chrome.storage.session.remove([key(tabId), subsKey(tabId)]));
 });

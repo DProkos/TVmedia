@@ -5,7 +5,7 @@ Unicode true
 !include "MUI2.nsh"
 
 !define APP_NAME "TVmedia"
-!define APP_VERSION "1.3.0"
+!define APP_VERSION "1.4.0"
 !define APP_PUBLISHER "Dionysis Prokos"
 !define APP_EXE "TVmedia.exe"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
@@ -154,4 +154,8 @@ Section "Uninstall"
   !insertmacro RemoveVerb ".mpeg"
   !insertmacro RemoveVerb ".3gp"
   !insertmacro RemoveVerb ".vob"
+  !insertmacro RemoveVerb ".srt"
+  !insertmacro RemoveVerb ".vtt"
+  !insertmacro RemoveVerb ".ass"
+  !insertmacro RemoveVerb ".ssa"
 SectionEnd

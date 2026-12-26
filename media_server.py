@@ -1,6 +1,7 @@
 """HTTP server στο τοπικό δίκτυο για το VLC της TV.
 
 - /media/<token>/...: σερβίρει τοπικά αρχεία βίντεο.
+- /sub/<token>/...: υπότιτλοι τοπικών αρχείων, μετατρεπμένοι σε UTF-8.
 - /proxy/<token>/...?u=<url>: περνάει online βίντεο μέσα από τον υπολογιστή,
   προσθέτοντας headers (Referer κλπ.) που ο server απαιτεί αλλά το VLC της TV
   δεν μπορεί να στείλει. Στα HLS playlists ξαναγράφει τα links ώστε και τα
@@ -10,6 +11,9 @@
 Range requests, ώστε το VLC να μπορεί να πηγαίνει μπρος-πίσω.
 """
 
+import base64
+import hashlib
+import hmac
 import http.server
 import mimetypes
 import os
@@ -158,6 +162,32 @@ class LiveStream:
             self._cond.notify_all()
 
 
+SUBTITLE_TYPES = {
+    ".srt": "application/x-subrip",
+    ".vtt": "text/vtt",
+    ".ass": "text/x-ssa",
+    ".ssa": "text/x-ssa",
+}
+MAX_SUBTITLE = 5 * 1024 * 1024
+
+
+def decode_subtitle(data: bytes) -> str:
+    """Κείμενο υποτίτλων σε σωστή κωδικοποίηση. Τα ελληνικά .srt είναι συχνά σε
+    Windows-1253 (και τα δυτικά σε Windows-1252), ενώ ο player περιμένει UTF-8."""
+    for bom, codec in ((b"\xef\xbb\xbf", "utf-8-sig"), (b"\xff\xfe", "utf-16"), (b"\xfe\xff", "utf-16")):
+        if data.startswith(bom):
+            return data.decode(codec, errors="replace")
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    # Στα ελληνικά σχεδόν όλα τα γράμματα είναι bytes ≥ 0xC0· στα δυτικά (é, ü…) είναι λίγα.
+    letters = sum(1 for b in data if b >= 0xC0 or 65 <= b <= 90 or 97 <= b <= 122)
+    high = sum(1 for b in data if b >= 0xC0)
+    codec = "cp1253" if letters and high / letters > 0.3 else "cp1252"
+    return data.decode(codec, errors="replace")
+
+
 def local_ip_for(host: str) -> str:
     """Η IP του υπολογιστή στο δίκτυο από το οποίο φαίνεται η TV."""
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
@@ -166,10 +196,14 @@ def local_ip_for(host: str) -> str:
 
 
 class MediaServer:
-    def __init__(self, port: int = 8766):
+    def __init__(self, port: int = 8766, secret: str = ""):
+        # Με το secret, κάθε τοπικό αρχείο έχει πάντα το ίδιο link (ο player της TV
+        # αναγνωρίζει έτσι το βίντεο και συνεχίζει από εκεί που είχε μείνει).
+        self._secret = secret.encode("utf-8")
         self._files: dict[str, str] = {}
         self._remote: dict[str, dict] = {}
         self._live: dict[str, LiveStream] = {}
+        self._texts: dict[str, tuple[bytes, str]] = {}
         self._lock = threading.Lock()
         handler = self._make_handler()
         try:
@@ -186,11 +220,37 @@ class MediaServer:
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
 
     def publish(self, path: str, tv_host: str) -> str:
-        token = secrets.token_urlsafe(16)
+        if self._secret:
+            digest = hmac.new(self._secret, os.path.abspath(path).lower().encode("utf-8"), hashlib.sha256).digest()
+            token = base64.urlsafe_b64encode(digest[:16]).decode().rstrip("=")
+        else:
+            token = secrets.token_urlsafe(16)
         with self._lock:
             self._files[token] = os.path.abspath(path)
         name = urllib.parse.quote(os.path.basename(path))
         return f"http://{local_ip_for(tv_host)}:{self.port}/media/{token}/{name}"
+
+    def publish_subtitle(self, path: str, tv_host: str) -> str | None:
+        """Δημοσιεύει αρχείο υποτίτλων (σε UTF-8). None αν δεν διαβάζεται."""
+        try:
+            if os.path.splitext(path)[1].lower() not in SUBTITLE_TYPES or os.path.getsize(path) > MAX_SUBTITLE:
+                return None
+            with open(path, "rb") as f:
+                text = decode_subtitle(f.read())
+        except OSError:
+            return None
+        return self.publish_subtitle_text(text, os.path.basename(path), tv_host)
+
+    def publish_subtitle_text(self, text: str, name: str, tv_host: str) -> str:
+        """Υπότιτλοι από κείμενο (π.χ. από την επέκταση). Ο τύπος από την κατάληξη ή το περιεχόμενο."""
+        ext = os.path.splitext(name)[1].lower()
+        if ext not in SUBTITLE_TYPES:
+            ext = ".vtt" if text.lstrip("\ufeff \r\n").startswith("WEBVTT") else ".srt"
+            name += ext
+        token = secrets.token_urlsafe(16)
+        with self._lock:
+            self._texts[token] = (text.encode("utf-8"), SUBTITLE_TYPES[ext] + "; charset=utf-8")
+        return f"http://{local_ip_for(tv_host)}:{self.port}/sub/{token}/{urllib.parse.quote(name)}"
 
     def publish_remote(self, url: str, headers: dict, tv_host: str) -> str:
         """Επιστρέφει link του proxy που ανοίγει το `url` με τα δοσμένα headers."""
@@ -273,6 +333,8 @@ class MediaServer:
                     self._proxy(send_body)
                 elif self.path.startswith("/live/"):
                     self._live(send_body)
+                elif self.path.startswith("/sub/"):
+                    self._subtitle(send_body)
                 else:
                     self._serve(send_body)
 
@@ -280,6 +342,21 @@ class MediaServer:
                 self.send_response(status)
                 self.send_header("Content-Length", "0")
                 self.end_headers()
+
+            def _subtitle(self, send_body: bool):
+                match = re.match(r"^/sub/([\w-]+)/", self.path)
+                with server._lock:
+                    item = server._texts.get(match.group(1)) if match else None
+                if item is None:
+                    self._send_empty(404)
+                    return
+                data, mime = item
+                self.send_response(200)
+                self.send_header("Content-Type", mime)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                if send_body:
+                    self.wfile.write(data)
 
             def _live(self, send_body: bool):
                 match = re.match(r"^/live/([\w-]+)/", self.path)

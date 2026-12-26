@@ -28,4 +28,8 @@
     <string name="overlay_body">Για να ξεκινούν τα βίντεο που στέλνεις από τον υπολογιστή ακόμα κι όταν το TVmedia είναι κλειστό, ενεργοποίησε το «Εμφάνιση πάνω από άλλες εφαρμογές» για το TVmedia Player στην επόμενη οθόνη.</string>
     <string name="overlay_open">Άνοιγμα ρυθμίσεων</string>
     <string name="overlay_later">Αργότερα</string>
+    <string name="subtitles_on">Υπότιτλοι: ναι</string>
+    <string name="subtitles_off">Υπότιτλοι: όχι</string>
+    <string name="subtitles_none">Αυτό το βίντεο δεν έχει υπότιτλους</string>
+    <string name="subtitle_added">Προστέθηκαν υπότιτλοι: %1$s</string>
 </resources>

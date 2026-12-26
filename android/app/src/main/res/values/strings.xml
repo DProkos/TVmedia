@@ -29,4 +29,8 @@
     <string name="overlay_body">So that videos you send from the PC start playing even when TVmedia is closed, allow “Display over other apps” for TVmedia Player on the next screen.</string>
     <string name="overlay_open">Open settings</string>
     <string name="overlay_later">Later</string>
+    <string name="subtitles_on">Subtitles on</string>
+    <string name="subtitles_off">Subtitles off</string>
+    <string name="subtitles_none">This video has no subtitles</string>
+    <string name="subtitle_added">Subtitles added: %1$s</string>
 </resources>

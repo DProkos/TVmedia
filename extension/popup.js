@@ -36,6 +36,7 @@ async function sendToTV(link, button) {
   const body = { url: link.url };
   if (pageTitle) body.title = pageTitle;
   if (selectedTV()) body.target = selectedTV();
+  if (currentSubs.length) body.subtitles = currentSubs.map(({ url, lang, label }) => ({ url, lang, label }));
   if (link.origin) {
     body.referer = link.origin + "/";
     body.origin = link.origin;
@@ -185,7 +186,166 @@ async function stopMirror() {
   statusEl.textContent = msg("mirrorStopped");
 }
 
-function renderLinks({ videos, players }) {
+// ---------- Υπότιτλοι ----------
+// Ό,τι βρέθηκε στην καρτέλα πηγαίνει μαζί με το βίντεο στην TV (ο player διαλέγει
+// μόνος του τη γλώσσα της TV). Το «Αποθήκευση» τους κατεβάζει ως .srt, για να τους
+// βάλεις δίπλα σε βίντεο που κατέβασες (ίδιο όνομα αρχείου).
+let currentSubs = [];
+
+// Τα .vtt των players δεν είναι πάντα υπότιτλοι: προεπισκοπήσεις (thumbnails) και κεφάλαια.
+const NOT_SUBTITLE_RE = /thumb|sprite|preview|storyboard|chapter|tooltip/i;
+
+const LANGUAGES = [
+  ["el", "Ελληνικά", /(^|[^a-z])(el|gr|gre|ell|greek|ellinika)([^a-z]|$)|ελλην/i],
+  ["en", "English", /(^|[^a-z])(en|eng|english)([^a-z]|$)/i],
+  ["es", "Español", /(^|[^a-z])(es|spa|spanish|espanol)([^a-z]|$)/i],
+  ["fr", "Français", /(^|[^a-z])(fr|fre|fra|french)([^a-z]|$)/i],
+  ["de", "Deutsch", /(^|[^a-z])(de|ger|deu|german)([^a-z]|$)/i],
+  ["it", "Italiano", /(^|[^a-z])(it|ita|italian)([^a-z]|$)/i],
+  ["tr", "Türkçe", /(^|[^a-z])(tr|tur|turkish)([^a-z]|$)/i],
+];
+
+function describeSubtitle(sub) {
+  let file = "";
+  try {
+    file = decodeURIComponent(new URL(sub.url).pathname.split("/").pop() || "");
+  } catch {
+    // άκυρο URL
+  }
+  const text = `${sub.lang || ""} ${sub.label || ""} ${file}`;
+  const known = LANGUAGES.find(([code, , re]) => sub.lang === code || re.test(text));
+  return {
+    ...sub,
+    lang: known ? known[0] : sub.lang || undefined,
+    label: sub.label || (known ? known[1] : file.replace(/\.[a-z0-9]+$/i, "") || hostOf(sub.url)),
+  };
+}
+
+function vttToSrt(text) {
+  const blocks = text.replace(/\r/g, "").replace(/^\uFEFF/, "").split(/\n{2,}/);
+  const out = [];
+  for (const block of blocks) {
+    const lines = block.split("\n");
+    const at = lines.findIndex((l) => l.includes("-->"));
+    if (at < 0) continue; // WEBVTT, NOTE, STYLE
+    const time = lines[at]
+      .replace(/^\s*((?:\d+:)?\d{2}:\d{2})\.(\d{3})/, "$1,$2")
+      .replace(/-->\s*((?:\d+:)?\d{2}:\d{2})\.(\d{3}).*$/, "--> $1,$2")
+      .replace(/(^|\s)(\d{2}:\d{2},\d{3})/g, "$100:$2");
+    const body = lines.slice(at + 1).join("\n").replace(/<(?!\/?[biu]>)[^>]+>/g, "").trim();
+    if (body) out.push(`${out.length + 1}\n${time}\n${body}`);
+  }
+  return out.join("\n\n") + "\n";
+}
+
+function safeFileName(text) {
+  return (text || "subtitles").replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120) || "subtitles";
+}
+
+// Το κείμενο των υποτίτλων (η επέκταση έχει πρόσβαση σε κάθε site, και με τα cookies του).
+async function fetchSubtitle(sub) {
+  const resp = await fetch(sub.url, { credentials: "include" });
+  if (!resp.ok) throw new Error("HTTP " + resp.status);
+  const text = await resp.text();
+  const isVtt = text.replace(/^\uFEFF/, "").trimStart().startsWith("WEBVTT");
+  const ext = isVtt ? "vtt" : (sub.url.match(/\.(srt|ass|ssa)(\?|#|$)/i)?.[1] || "srt").toLowerCase();
+  return { text, ext, isVtt };
+}
+
+// «Στην TV»: οι υπότιτλοι μπαίνουν στο βίντεο που παίζει ήδη (και αν παίζει από αρχείο του υπολογιστή).
+async function sendSubtitleToTV(sub, button) {
+  button.disabled = true;
+  statusEl.textContent = msg("sending");
+  try {
+    let fetched;
+    try {
+      fetched = await fetchSubtitle(sub);
+    } catch {
+      statusEl.textContent = msg("subsFetchFailed");
+      return;
+    }
+    const body = {
+      text: fetched.text,
+      name: safeFileName(pageTitle) + (sub.lang ? "." + sub.lang : "") + "." + fetched.ext,
+      lang: sub.lang,
+      label: sub.label,
+      target: selectedTV(),
+    };
+    const resp = await fetch(TVMEDIA_ENDPOINT.replace("/play", "/subtitle"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (resp.ok && data.ok) statusEl.textContent = msg("subsSent").replace("{tv}", data.tv || "TV");
+    else if (data.error === "not_playing") statusEl.textContent = msg("subsNotPlaying");
+    else if (data.error === "old_player") statusEl.textContent = msg("subsOldPlayer");
+    else statusEl.textContent = `${msg("appError")} (HTTP ${resp.status}${data.error ? " " + data.error : ""})`;
+  } catch {
+    statusEl.textContent = msg("appNotFound");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function saveSubtitle(sub, button) {
+  button.disabled = true;
+  const base = safeFileName(pageTitle) + (sub.lang ? "." + sub.lang : "");
+  try {
+    let { text, ext, isVtt } = await fetchSubtitle(sub);
+    if (isVtt) {
+      text = vttToSrt(text);
+      ext = "srt";
+    }
+    const data = "data:text/plain;charset=utf-8," + encodeURIComponent("\uFEFF" + text);
+    await chrome.downloads.download({ url: data, filename: `${base}.${ext}`, saveAs: true });
+    statusEl.textContent = msg("subsSaved");
+  } catch {
+    // Ο server δεν δέχτηκε την επέκταση: το κατεβάζει ο Chrome όπως είναι.
+    try {
+      await chrome.downloads.download({ url: sub.url, saveAs: true });
+      statusEl.textContent = msg("subsSaved");
+    } catch {
+      statusEl.textContent = msg("subsSaveFailed");
+    }
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function renderSubtitles() {
+  if (!currentSubs.length) return;
+  const title = document.createElement("div");
+  title.className = "section-title";
+  title.textContent = msg("subsTitle") + ` (${currentSubs.length})`;
+  const hint = document.createElement("div");
+  hint.className = "subs-hint";
+  hint.textContent = msg("subsHint");
+  linksDiv.append(title, hint);
+  currentSubs.forEach((sub) => {
+    const item = document.createElement("div");
+    item.className = "link-item sub-item";
+    const label = document.createElement("div");
+    label.className = "link-url";
+    label.textContent = sub.label;
+    label.title = sub.url;
+    const saveBtn = document.createElement("button");
+    saveBtn.className = "secondary";
+    saveBtn.textContent = msg("subsSave");
+    saveBtn.title = msg("subsSaveTitle");
+    saveBtn.addEventListener("click", () => saveSubtitle(sub, saveBtn));
+    const tvBtn = document.createElement("button");
+    tvBtn.className = "to-tv";
+    tvBtn.textContent = msg("subsToTv");
+    tvBtn.title = msg("subsToTvTitle");
+    tvBtn.addEventListener("click", () => sendSubtitleToTV(sub, tvBtn));
+    item.append(label, tvBtn, saveBtn);
+    linksDiv.appendChild(item);
+  });
+}
+
+function renderLinks({ videos, players, subtitles = [] }) {
+  currentSubs = subtitles;
   linksDiv.replaceChildren();
   if (videos.length === 0) {
     const empty = document.createElement("div");
@@ -204,6 +364,7 @@ function renderLinks({ videos, players }) {
       linksDiv.appendChild(findBtn);
     }
     renderPlayers(players);
+    renderSubtitles();
     linksDiv.appendChild(castHint(false));
     return;
   }
@@ -241,6 +402,7 @@ function renderLinks({ videos, players }) {
     item.append(label, row);
     linksDiv.appendChild(item);
   });
+  renderSubtitles();
   linksDiv.appendChild(castHint(true));
 }
 
@@ -272,6 +434,25 @@ function scanPageForVideos() {
     const src = el.currentSrc || el.src;
     if (src && /^https?:/i.test(src) && re.test(src)) videos.push(src);
   });
+  // Υπότιτλοι: <track> του βίντεο και links σε ρυθμίσεις players (π.χ. "[Greek]https://…/el.vtt"),
+  // που βρίσκουν και τις γλώσσες που δεν έχουν φορτωθεί ακόμα.
+  const subtitles = [];
+  document.querySelectorAll("track[src]").forEach((track) => {
+    if (track.kind && !/^(subtitles|captions)$/i.test(track.kind)) return;
+    if (/^https?:/i.test(track.src)) {
+      subtitles.push({ url: track.src, lang: track.srclang || undefined, label: track.label || undefined, origin });
+    }
+  });
+  let scripts = "";
+  for (const el of document.querySelectorAll("script:not([src])")) {
+    scripts += el.textContent + "\n";
+    if (scripts.length > 2_000_000) break;
+  }
+  scripts = scripts.replace(/\\\//g, "/");
+  const subRe = /(?:\[([^\]\[]{1,40})\]\s*)?(https?:\/\/[^"'\s<>,\]\[]+?\.(?:vtt|srt)(?:\?[^"'\s<>,\]\[]*)?)/gi;
+  for (const m of scripts.matchAll(subRe)) {
+    subtitles.push({ url: m[2], label: m[1] ? m[1].trim() : undefined, origin });
+  }
   const players = [];
   document.querySelectorAll("iframe").forEach((frame) => {
     const src = frame.src;
@@ -281,7 +462,7 @@ function scanPageForVideos() {
     if (box.width < 200 || box.height < 120) return;
     players.push(src);
   });
-  return { videos: videos.map((url) => ({ url, origin })), players };
+  return { videos: videos.map((url) => ({ url, origin })), players, subtitles };
 }
 
 async function loadLinks(tabId) {
@@ -312,7 +493,25 @@ async function loadLinks(tabId) {
     }
   }
   const players = [...new Set(results.flatMap((r) => r.result?.players || []))];
-  return { videos: [...videos.values()], players };
+
+  const subs = new Map();
+  try {
+    const k = `subs_${tabId}`;
+    for (const sub of (await chrome.storage.session.get(k))[k] || []) subs.set(sub.url, sub);
+  } catch {
+    // παλιά έκδοση
+  }
+  for (const r of results) {
+    for (const sub of r.result?.subtitles || []) {
+      // Από <track>/ρυθμίσεις έχουμε και γλώσσα/όνομα: συμπληρώνουν ό,τι βρήκε το δίκτυο.
+      subs.set(sub.url, { ...subs.get(sub.url), ...Object.fromEntries(Object.entries(sub).filter(([, v]) => v)) });
+    }
+  }
+  const subtitles = [...subs.values()]
+    .filter((sub) => !NOT_SUBTITLE_RE.test(sub.url) && !NOT_SUBTITLE_RE.test(sub.label || ""))
+    .map(describeSubtitle)
+    .slice(0, 20);
+  return { videos: [...videos.values()], players, subtitles };
 }
 
 // ---------- Αυτόματο: ξεκίνα τον player, βρες το link, στείλ' το στην TV ----------
@@ -406,7 +605,7 @@ async function findAndSend(tabId, button) {
   }
 }
 
-const EXPECTED_VERSION = "1.8.5";
+const EXPECTED_VERSION = "1.9.0";
 
 function checkExtensionVersion() {
   if (chrome.runtime.getManifest().version === EXPECTED_VERSION) return;
@@ -505,5 +704,5 @@ chrome.tabs.query({ active: true, currentWindow: true }, async (tabs) => {
   } catch {
     // παλιά έκδοση χωρίς storage
   }
-  renderLinks(tabId === undefined ? { videos: [], players: [] } : await loadLinks(tabId));
+  renderLinks(tabId === undefined ? { videos: [], players: [], subtitles: [] } : await loadLinks(tabId));
 });

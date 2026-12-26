@@ -27,7 +27,9 @@ import kotlin.concurrent.thread
  * στο τοπικό δίκτυο (θύρα [PORT]).
  *
  *   GET  /info  → {"app":"tvmedia","name":..., "version":...}
- *   POST /play  ← {"url", "title", "referer", "origin", "user_agent", "mime", "live_mirror", "start_over"}
+ *   POST /play  ← {"url", "title", "referer", "origin", "user_agent", "mime", "live_mirror", "start_over",
+ *                  "subtitles": [{"url", "lang", "label"}]}
+ *   POST /subtitle ← {"url", "lang", "label"}: υπότιτλος στο βίντεο που παίζει ήδη
  *   POST /stop  → κλείνει την αναπαραγωγή
  *
  * Δέχεται μόνο συνδέσεις από το τοπικό δίκτυο. Τρέχει ως foreground service ώστε
@@ -133,6 +135,11 @@ class ReceiverService : Service() {
                         reply(out, if (ok) 200 else 409, JSONObject().put("ok", ok))
                     }
                     method == "POST" && path == "/play" -> play(String(body, Charsets.UTF_8)).let { (status, json) -> reply(out, status, json) }
+                    method == "POST" && path == "/subtitle" -> {
+                        val track = SubtitleTrack.listFromJson("[" + String(body, Charsets.UTF_8) + "]").firstOrNull()
+                        val ok = track != null && onMain { PlayerActivity.addSubtitle(track) } == true
+                        reply(out, if (ok) 200 else 409, if (ok) JSONObject().put("ok", true) else error("not playing"))
+                    }
                     method == "POST" && path == "/stop" -> {
                         main.post { PlayerActivity.stopCurrent() }
                         reply(out, 200, JSONObject().put("ok", true))
@@ -186,6 +193,7 @@ class ReceiverService : Service() {
             )) {
                 json.optString(key).takeIf { it.isNotBlank() }?.let { putExtra(key, it.take(2000)) }
             }
+            json.optJSONArray(PlayerActivity.EXTRA_SUBTITLES)?.let { putExtra(PlayerActivity.EXTRA_SUBTITLES, it.toString().take(20_000)) }
             putExtra(PlayerActivity.EXTRA_LIVE_MIRROR, json.optBoolean(PlayerActivity.EXTRA_LIVE_MIRROR))
             putExtra(PlayerActivity.EXTRA_START_OVER, json.optBoolean(PlayerActivity.EXTRA_START_OVER))
         }

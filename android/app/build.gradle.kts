@@ -20,8 +20,8 @@ android {
         applicationId = "com.dprokos.tvmedia"
         minSdk = 21
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.3.1"
+        versionCode = 7
+        versionName = "1.4.0"
     }
 
     signingConfigs {
