@@ -5,3 +5,18 @@ __pycache__/
 *.spec
 nuitka-crash-report.xml
 .claude/
+
+# Android
+android/.gradle/
+android/build/
+android/app/build/
+android/.kotlin/
+android/.idea/
+android/local.properties
+android/keystore.properties
+android/keystore/
+*.jks
+
+# Build artifacts / editor
+apk/
+.vscode/

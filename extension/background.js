@@ -1,9 +1,14 @@
-// Παρακολουθεί τα network requests κάθε καρτέλας και κρατάει όσα .m3u8/.mp4
-// βρεθούν, ώστε το popup να τα δείχνει χωρίς χειροκίνητο ψάξιμο στο DevTools.
+// Παρακολουθεί τα network requests κάθε καρτέλας (και των iframes της, π.χ.
+// embedded players) και κρατάει όσα είναι βίντεο, ώστε το popup να τα δείχνει
+// χωρίς χειροκίνητο ψάξιμο στο DevTools.
 //
 // Το service worker του MV3 τερματίζεται μετά από ~30s αδράνειας και χάνει ό,τι
 // είναι στη μνήμη, οπότε τα links γράφονται στο chrome.storage.session (το popup
 // τα διαβάζει από εκεί απευθείας).
+//
+// Κάθε link αποθηκεύεται ως { url, origin }: origin είναι η σελίδα/iframe που το
+// ζήτησε. Πολλοί servers δίνουν το βίντεο μόνο με το σωστό Referer, οπότε το
+// TVmedia το χρειάζεται για να το περάσει στην TV.
 
 const key = (tabId) => `tab_${tabId}`;
 
@@ -14,8 +19,21 @@ function enqueue(task) {
   writeChain = writeChain.then(task).catch((err) => console.error("TVmedia:", err));
 }
 
+// Playlists (HLS/DASH) και ολόκληρα αρχεία. Τα κομμάτια .ts/.m4s αγνοούνται.
+const VIDEO_URL_RE = /\.(m3u8|mpd|mp4|mkv|webm)(\?|#|$)/i;
+const VIDEO_TYPES = [
+  "application/vnd.apple.mpegurl",
+  "application/x-mpegurl",
+  "audio/mpegurl",
+  "audio/x-mpegurl",
+  "application/dash+xml",
+  "video/mp4",
+  "video/webm",
+  "video/x-matroska",
+];
+
 function isVideoUrl(url) {
-  return /\.m3u8(\?|$)/i.test(url) || /\.mp4(\?|$)/i.test(url);
+  return /^https?:/i.test(url) && VIDEO_URL_RE.test(url);
 }
 
 async function updateBadge(tabId, count) {
@@ -27,24 +45,128 @@ async function updateBadge(tabId, count) {
   }
 }
 
-chrome.webRequest.onBeforeRequest.addListener(
-  (details) => {
-    if (details.tabId < 0 || !isVideoUrl(details.url)) {
+function addLink(tabId, url, origin) {
+  enqueue(async () => {
+    const data = await chrome.storage.session.get(key(tabId));
+    const links = (data[key(tabId)] || []).map((l) => (typeof l === "string" ? { url: l } : l));
+    if (links.some((l) => l.url === url)) {
       return;
     }
-    enqueue(async () => {
-      const data = await chrome.storage.session.get(key(details.tabId));
-      const links = data[key(details.tabId)] || [];
-      if (links.includes(details.url)) {
-        return;
-      }
-      links.push(details.url);
-      await chrome.storage.session.set({ [key(details.tabId)]: links });
-      await updateBadge(details.tabId, links.length);
-    });
+    links.push({ url, origin: origin && origin !== "null" ? origin : undefined });
+    await chrome.storage.session.set({ [key(tabId)]: links });
+    await updateBadge(tabId, links.length);
+  });
+}
+
+chrome.webRequest.onBeforeRequest.addListener(
+  (details) => {
+    if (details.tabId >= 0 && isVideoUrl(details.url)) {
+      addLink(details.tabId, details.url, details.initiator);
+    }
   },
   { urls: ["<all_urls>"] }
 );
+
+// Πολλοί players κρύβουν το playlist σε URL χωρίς κατάληξη (π.χ. /stream/abc?token=..)
+// — τότε το αναγνωρίζουμε από το Content-Type της απάντησης.
+chrome.webRequest.onHeadersReceived.addListener(
+  (details) => {
+    if (details.tabId < 0 || isVideoUrl(details.url) || !/^https?:/i.test(details.url)) {
+      return;
+    }
+    const header = (details.responseHeaders || []).find((h) => h.name.toLowerCase() === "content-type");
+    const type = (header?.value || "").split(";")[0].trim().toLowerCase();
+    if (VIDEO_TYPES.includes(type)) {
+      addLink(details.tabId, details.url, details.initiator);
+    }
+  },
+  { urls: ["<all_urls>"], types: ["xmlhttprequest", "media", "other"] },
+  ["responseHeaders"]
+);
+
+// Playlists που βρήκε το sniffer.js μέσα στη σελίδα ή σε iframe της. Το origin
+// είναι του frame που τα κατέβασε (για το Referer).
+chrome.runtime.onMessage.addListener((message, sender) => {
+  if (message?.type !== "tvmedia-playlist" || !(sender.tab?.id >= 0)) return;
+  const url = String(message.url || "");
+  if (/^https?:\/\//i.test(url)) {
+    addLink(sender.tab.id, url, sender.origin);
+  }
+});
+
+// ---------- Μετάδοση καρτέλας στην TV ----------
+// Η καταγραφή γίνεται σε offscreen document (το service worker δεν έχει
+// getUserMedia). Στο storage.session κρατάμε ποια καρτέλα μεταδίδεται, για το popup.
+
+// Διάγνωση: κάθε βήμα της μετάδοσης γράφεται στις Λεπτομέρειες του TVmedia.
+function dbg(text) {
+  fetch("http://127.0.0.1:8765/ext-log", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ msg: text }),
+  }).catch(() => {});
+}
+
+async function ensureOffscreen() {
+  const existing = await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] });
+  dbg("bg: offscreen exists=" + existing.length);
+  if (existing.length) return;
+  await chrome.offscreen.createDocument({
+    url: "offscreen.html",
+    reasons: ["USER_MEDIA"],
+    justification: "Capture the tab to show it on the TV",
+  });
+}
+
+async function closeOffscreen() {
+  try {
+    await chrome.offscreen.closeDocument();
+  } catch {
+    // δεν υπήρχε
+  }
+}
+
+chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message?.type === "mirror-start") {
+    (async () => {
+      try {
+        await ensureOffscreen();
+        dbg("bg: sending start to offscreen");
+        const result = await chrome.runtime.sendMessage({
+          target: "offscreen",
+          type: "start",
+          streamId: message.streamId,
+          title: message.title,
+          tv: message.target, // όχι "target": αυτό λέει σε ποια σελίδα πάει το μήνυμα
+        });
+        dbg("bg: offscreen replied " + JSON.stringify(result));
+        if (result?.ok) await chrome.storage.session.set({ mirror: { tabId: message.tabId } });
+        else await closeOffscreen();
+        sendResponse(result || { ok: false, error: "no reply from the capture page" });
+      } catch (err) {
+        dbg("bg: error " + (err?.message || err));
+        sendResponse({ ok: false, error: String(err?.message || err) });
+      }
+    })();
+    return true;
+  }
+  if (message?.type === "mirror-stop") {
+    chrome.runtime.sendMessage({ target: "offscreen", type: "stop" }).catch(() => {});
+    sendResponse({ ok: true });
+    return;
+  }
+  if (message?.type === "mirror-ended") {
+    dbg("bg: mirror-ended");
+    enqueue(async () => {
+      await chrome.storage.session.remove("mirror");
+      // λίγος χρόνος για να φύγει το τελευταίο μήνυμα "stop" προς το TVmedia
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      // Αν στο μεταξύ ξεκίνησε νέα μετάδοση, η σελίδα καταγραφής μένει ανοιχτή.
+      const { mirror } = await chrome.storage.session.get("mirror");
+      if (!mirror) await closeOffscreen();
+    });
+  }
+});
 
 // Καθαρίζουμε τη λίστα όταν η καρτέλα πηγαίνει σε νέα σελίδα, ώστε να μη
 // μαζεύονται links από προηγούμενα video.

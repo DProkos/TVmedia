@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Μπλε γραμμή αριστερά: ίδια "γλώσσα" με το γέμισμα προόδου της αρχικής οθόνης. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape>
+            <solid android:color="@color/message_bg" />
+            <corners android:radius="10dp" />
+        </shape>
+    </item>
+    <item android:gravity="start|fill_vertical" android:width="4dp">
+        <shape>
+            <solid android:color="@color/accent" />
+            <corners android:topLeftRadius="10dp" android:bottomLeftRadius="10dp" />
+        </shape>
+    </item>
+</layer-list>

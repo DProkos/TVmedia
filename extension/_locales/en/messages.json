@@ -1,20 +1,134 @@
 {
-  "extName": { "message": "TVmedia - Play on Android TV" },
-  "extDescription": { "message": "Finds video links (m3u8/mp4) on the page and sends them to TVmedia to play on your Android TV." },
-  "sending": { "message": "Sending to TVmedia..." },
-  "sent": { "message": "✓ Sent! Check TVmedia on your computer." },
-  "busy": { "message": "TVmedia is already sending a video — wait a moment and try again." },
-  "appError": { "message": "TVmedia returned an error (invalid link?)." },
-  "appNotFound": { "message": "TVmedia not found. Open it on your computer first." },
-  "copyFailed": { "message": "Could not copy." },
-  "emptyLine1": { "message": "No video links found on this page." },
-  "emptyLine2": { "message": "Play the video and reopen the extension, or paste a link below." },
-  "playOnTv": { "message": "▶ Play on TV" },
-  "copy": { "message": "📋 Copy" },
-  "copyTitle": { "message": "Copy the link" },
-  "badUrl": { "message": "Enter a link that starts with http:// or https://" },
-  "placeholder": { "message": "Paste a video link (Ctrl+V)..." },
-  "play": { "message": "▶ Play" },
-  "outdated": { "message": "The extension is not fully updated. Click ↻ on TVmedia in the extensions page." },
-  "openExtensions": { "message": "Open extensions page" }
+  "extName": {
+    "message": "TVmedia - Play on Android TV"
+  },
+  "extDescription": {
+    "message": "Finds video links (m3u8/mp4) on the page and sends them to TVmedia to play on your Android TV."
+  },
+  "sending": {
+    "message": "Sending to TVmedia..."
+  },
+  "sent": {
+    "message": "✓ Sent! Check TVmedia on your computer."
+  },
+  "busy": {
+    "message": "TVmedia is already sending a video — wait a moment and try again."
+  },
+  "appError": {
+    "message": "TVmedia returned an error (invalid link?)."
+  },
+  "appNotFound": {
+    "message": "TVmedia not found. Open it on your computer first."
+  },
+  "copyFailed": {
+    "message": "Could not copy."
+  },
+  "emptyLine1": {
+    "message": "No video links found on this page."
+  },
+  "emptyLine2": {
+    "message": "Play the video and reopen the extension, or paste a link below."
+  },
+  "playOnTv": {
+    "message": "▶ Play on TV"
+  },
+  "copy": {
+    "message": "📋 Copy"
+  },
+  "copyTitle": {
+    "message": "Copy the link"
+  },
+  "badUrl": {
+    "message": "Enter a link that starts with http:// or https://"
+  },
+  "placeholder": {
+    "message": "Paste a video link (Ctrl+V)..."
+  },
+  "play": {
+    "message": "▶ Play"
+  },
+  "outdated": {
+    "message": "The extension is not fully updated. Click ↻ on TVmedia in the extensions page."
+  },
+  "openExtensions": {
+    "message": "Open extensions page"
+  },
+  "emptyPlayerHint": {
+    "message": "A player was found on the page. Press the button to send it to your TV."
+  },
+  "castTitle": {
+    "message": "No link found? Cast the tab"
+  },
+  "castBody": {
+    "message": "The tab (picture and sound) appears in TVmedia Player on your TV, whatever player the site uses. Make the video full screen."
+  },
+  "castNote": {
+    "message": "Keep your computer and this tab open while you watch. Sound plays only on the TV."
+  },
+  "findAndPlay": {
+    "message": "▶ Find the video and send it to the TV"
+  },
+  "searching": {
+    "message": "Starting the player and looking for the video link..."
+  },
+  "notFound": {
+    "message": "No link found. Try casting the tab (below), or press Play in the video yourself and reopen the extension."
+  },
+  "playersTitle": {
+    "message": "Players on this page"
+  },
+  "openPlayer": {
+    "message": "↗ Open player"
+  },
+  "openPlayerTitle": {
+    "message": "Opens the player in a new tab — press Play there and reopen the extension"
+  },
+  "castTitleVideos": {
+    "message": "Link doesn't play? Cast the tab"
+  },
+  "mirrorStart": {
+    "message": "📺 Cast this tab to the TV"
+  },
+  "mirrorStop": {
+    "message": "⏹ Stop casting"
+  },
+  "mirrorStarting": {
+    "message": "Starting to cast..."
+  },
+  "mirrorStarted": {
+    "message": "📺 Casting the tab — it will appear on the TV in a few seconds."
+  },
+  "mirrorStopped": {
+    "message": "Casting stopped."
+  },
+  "mirrorFailed": {
+    "message": "Casting didn't start"
+  },
+  "tvLabel": {
+    "message": "TV:"
+  },
+  "tvRefresh": {
+    "message": "Search for TVs again"
+  },
+  "tvSearching": {
+    "message": "Searching for TVs..."
+  },
+  "tvLoading": {
+    "message": "Loading..."
+  },
+  "tvAppMissing": {
+    "message": "TVmedia is not running on the PC"
+  },
+  "installPlayer": {
+    "message": "📥 Install TVmedia Player on this TV"
+  },
+  "installPlayerTitle": {
+    "message": "Installs (or updates) TVmedia Player on the selected TV over ADB"
+  },
+  "installStarted": {
+    "message": "Installation started — see the progress in TVmedia on the PC."
+  },
+  "tvNone": {
+    "message": "No TV found — press ↻"
+  }
 }

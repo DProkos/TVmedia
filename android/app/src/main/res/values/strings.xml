@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TVmedia Player</string>
+    <string name="home_title">Continue watching</string>
+    <string name="home_hint">Send videos from TVmedia on your computer</string>
+    <string name="tv_address">This TV: %1$s</string>
+    <string name="empty_title">Nothing here yet</string>
+    <string name="empty_body">Open TVmedia on your computer, choose this TV and press Play. Videos you watch appear here, so you can continue where you stopped.</string>
+    <string name="keys_hint">OK to play. Hold OK or press Menu for options.</string>
+    <string name="watched">Watched</string>
+    <string name="just_now">Just now</string>
+    <string name="live">Live</string>
+    <string name="option_resume">Continue from %1$s</string>
+    <string name="option_play">Play</string>
+    <string name="option_start_over">Start over</string>
+    <string name="option_remove">Remove from history</string>
+    <string name="option_clear">Clear all history</string>
+    <string name="clear_confirm">Clear all history?</string>
+    <string name="clear">Clear</string>
+    <string name="cancel">Cancel</string>
+    <string name="resuming">Continuing from %1$s</string>
+    <string name="retrying">Connection lost. Retrying (%1$d)…</string>
+    <string name="error_link_expired">The server refused this link. It may have expired: send it again from your computer.</string>
+    <string name="error_network">Can\'t reach the video. Check the TV\'s internet connection.</string>
+    <string name="error_format">This video can\'t play on this TV (%1$s). Try VLC in TVmedia settings on your computer.</string>
+    <string name="receiver_channel">Receiving videos from the PC</string>
+    <string name="receiver_running">Ready to play videos sent from TVmedia on your PC</string>
+    <string name="overlay_title">Allow TVmedia to open by itself</string>
+    <string name="overlay_body">So that videos you send from the PC start playing even when TVmedia is closed, allow “Display over other apps” for TVmedia Player on the next screen.</string>
+    <string name="overlay_open">Open settings</string>
+    <string name="overlay_later">Later</string>
+</resources>

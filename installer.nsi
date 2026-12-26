@@ -5,7 +5,7 @@ Unicode true
 !include "MUI2.nsh"
 
 !define APP_NAME "TVmedia"
-!define APP_VERSION "1.2.0"
+!define APP_VERSION "1.3.0"
 !define APP_PUBLISHER "Dionysis Prokos"
 !define APP_EXE "TVmedia.exe"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
@@ -56,8 +56,8 @@ LangString ExtensionText ${LANG_ENGLISH} "Install the Chrome extension"
 LangString ExtensionText ${LANG_GREEK} "Εγκατάσταση της επέκτασης στο Chrome"
 LangString UninstallShortcut ${LANG_ENGLISH} "Uninstall ${APP_NAME}"
 LangString UninstallShortcut ${LANG_GREEK} "Απεγκατάσταση ${APP_NAME}"
-LangString ChromeMissing ${LANG_ENGLISH} "Google Chrome was not found.$\r$\n$\r$\nYou can install the extension later from ${APP_NAME} (the 'Install in Chrome/Edge' button)."
-LangString ChromeMissing ${LANG_GREEK} "Δεν βρέθηκε εγκατεστημένο Google Chrome.$\r$\n$\r$\nΜπορείς να εγκαταστήσεις την επέκταση αργότερα από το ${APP_NAME} (κουμπί 'Εγκατάσταση στο Chrome/Edge')."
+LangString ChromeMissing ${LANG_ENGLISH} "Google Chrome was not found.$\r$\n$\r$\nYou can install the extension later from ${APP_NAME} (the 'Chrome extension' button at the bottom of the window)."
+LangString ChromeMissing ${LANG_GREEK} "Δεν βρέθηκε εγκατεστημένο Google Chrome.$\r$\n$\r$\nΜπορείς να εγκαταστήσεις την επέκταση αργότερα από το ${APP_NAME} (κουμπί 'Επέκταση Chrome' κάτω στο παράθυρο)."
 LangString ChromeSteps ${LANG_ENGLISH} "The extension folder and Chrome's extensions page are now open.$\r$\n$\r$\n1) Turn on 'Developer mode' (top right).$\r$\n2) Click 'Load unpacked'.$\r$\n3) Select the folder:$\r$\n    $INSTDIR\extension"
 LangString ChromeSteps ${LANG_GREEK} "Άνοιξαν ο φάκελος της επέκτασης και η σελίδα επεκτάσεων του Chrome.$\r$\n$\r$\n1) Ενεργοποίησε το 'Developer mode' (πάνω δεξιά).$\r$\n2) Πάτα 'Load unpacked'.$\r$\n3) Διάλεξε τον φάκελο:$\r$\n    $INSTDIR\extension"
 
@@ -110,6 +110,10 @@ Function InstallChromeExtension
   MessageBox MB_ICONINFORMATION "$(ChromeSteps)"
 FunctionEnd
 
+!macro RemoveVerb EXT
+  DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\${EXT}\shell\TVmedia.PlayToTV"
+!macroend
+
 Section "Uninstall"
   nsExec::Exec 'taskkill /F /IM "${APP_EXE}"'
   ; Το ενσωματωμένο adb μπορεί να τρέχει ακόμα ως server.
@@ -134,4 +138,20 @@ Section "Uninstall"
 
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
   DeleteRegKey HKCU "Software\${APP_NAME}"
+  ; Εκκίνηση με τα Windows και "Play to TV" στο δεξί κλικ (τα γράφει το ίδιο το πρόγραμμα).
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP_NAME}"
+  !insertmacro RemoveVerb ".mp4"
+  !insertmacro RemoveVerb ".mkv"
+  !insertmacro RemoveVerb ".avi"
+  !insertmacro RemoveVerb ".mov"
+  !insertmacro RemoveVerb ".webm"
+  !insertmacro RemoveVerb ".m4v"
+  !insertmacro RemoveVerb ".ts"
+  !insertmacro RemoveVerb ".m2ts"
+  !insertmacro RemoveVerb ".flv"
+  !insertmacro RemoveVerb ".wmv"
+  !insertmacro RemoveVerb ".mpg"
+  !insertmacro RemoveVerb ".mpeg"
+  !insertmacro RemoveVerb ".3gp"
+  !insertmacro RemoveVerb ".vob"
 SectionEnd

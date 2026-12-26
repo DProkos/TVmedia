@@ -7,11 +7,13 @@ TVmedia - Στέλνει ένα link βίντεο για αναπαραγωγή 
 """
 
 import hashlib
+import hmac
 import http.server
 import json
 import os
 import queue
 import re
+import secrets
 import shutil
 import socket
 import subprocess
@@ -21,18 +23,36 @@ import threading
 import time
 import tkinter as tk
 import urllib.error
+import urllib.parse
 import urllib.request
-from tkinter import ttk, messagebox
+from tkinter import filedialog, messagebox, ttk
 
 import pychromecast
+import pystray
+from PIL import Image
 
+import winintegration
 from i18n import LANGUAGES, get_language, set_language, system_language, t
+from media_server import MediaServer
+import ui_widgets as ui
+
+try:
+    from tkinterdnd2 import DND_FILES, DND_TEXT, TkinterDnD
+except Exception:  # χωρίς drag & drop αν λείπει η βιβλιοθήκη
+    TkinterDnD = None
 
 APP_NAME = "TVmedia"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 
 VLC_PACKAGE_ACTIVITY = "org.videolan.vlc/org.videolan.vlc.gui.video.VideoPlayerActivity"
 VLC_PACKAGE_NAME = "org.videolan.vlc"
+
+# Ο δικός μας player για Android TV (φάκελος android/). Το APK μπαίνει μέσα στο
+# TVmedia και εγκαθίσταται/ενημερώνεται αυτόματα όταν το versionCode της TV
+# είναι μικρότερο από αυτό.
+PLAYER_PACKAGE = "com.dprokos.tvmedia"
+PLAYER_ACTIVITY = f"{PLAYER_PACKAGE}/.PlayerActivity"
+PLAYER_VERSION_CODE = 5
 DEFAULT_ADB_PORT = 5555
 
 # Επίσημο, σταθερό mirror του VideoLAN που πάντα δείχνει στην τελευταία έκδοση
@@ -84,6 +104,7 @@ def normalize_address(address: str) -> str:
 # ---------- Ρυθμίσεις ----------
 
 CONFIG_PATH = os.path.join(os.environ.get("APPDATA", tempfile.gettempdir()), "TVmedia", "config.json")
+LOG_PATH = os.path.join(os.path.dirname(CONFIG_PATH), "tvmedia.log")
 
 
 def load_config() -> dict:
@@ -306,19 +327,248 @@ def adb_install_apk(address: str, apk_path: str, timeout: int = 120) -> tuple[bo
     return code == 0 and "success" in output.lower(), output
 
 
-def adb_play_vlc(address: str, url: str, timeout: int = 30) -> tuple[bool, str]:
-    # Το URL περνάει σε single quotes (POSIX shell quoting) γιατί το "adb shell"
-    # εκτελεί την εντολή μέσω του shell της συσκευής.
-    escaped_url = "'" + url.replace("'", "'\\''") + "'"
-    shell_cmd = (
-        f"am start -n {VLC_PACKAGE_ACTIVITY} "
-        f"-a android.intent.action.VIEW -d {escaped_url} -t 'video/*'"
-    )
+def shell_quote(value: str) -> str:
+    """Single quotes (POSIX shell quoting): το "adb shell" εκτελεί την εντολή μέσω
+    του shell της συσκευής."""
+    return "'" + value.replace("'", "'\\''") + "'"
+
+
+def _am_start(address: str, shell_cmd: str, timeout: int) -> tuple[bool, str]:
     ok, output = adb_shell(address, shell_cmd, timeout=timeout)
     # Η απάντηση του "am start" περιέχει το ίδιο το URL, οπότε κοιτάμε μόνο για
     # γραμμές σφάλματος και όχι για τη λέξη "error" οπουδήποτε.
     failed = re.search(r"^(Error|Exception)", output, re.MULTILINE) is not None
     return ok and not failed, output or "OK"
+
+
+def adb_play_vlc(address: str, url: str, timeout: int = 30) -> tuple[bool, str]:
+    shell_cmd = (
+        f"am start -n {VLC_PACKAGE_ACTIVITY} "
+        f"-a android.intent.action.VIEW -d {shell_quote(url)} -t 'video/*'"
+    )
+    return _am_start(address, shell_cmd, timeout)
+
+
+def host_alive(host: str) -> bool:
+    """Απαντά η συσκευή σε ping; (για να ξεχωρίσουμε «TV κλειστή» από «ADB κλειστό»)"""
+    try:
+        result = subprocess.run(["ping", "-n", "1", "-w", "1000", host], capture_output=True, text=True,
+                                timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "TTL=" in result.stdout.upper()
+
+
+def arp_mac_address(host: str) -> str | None:
+    """MAC μιας συσκευής του τοπικού δικτύου, από τον πίνακα ARP των Windows."""
+    try:
+        arp = subprocess.run(["arp", "-a", host], capture_output=True, text=True, timeout=5,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    for line in arp.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0] == host:
+            mac = parts[1].lower().replace("-", ":")
+            if re.fullmatch(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", mac) and mac not in ("ff:ff:ff:ff:ff:ff", "00:00:00:00:00:00"):
+                return mac
+    return None
+
+
+def adb_mac_address(address: str) -> str | None:
+    """MAC του WiFi ή του Ethernet της TV (για Wake-on-LAN)."""
+    ok, output = adb_shell(address, "cat /sys/class/net/wlan0/address /sys/class/net/eth0/address 2>/dev/null")
+    if ok:
+        for mac in re.findall(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", output.lower()):
+            if mac != "00:00:00:00:00:00":
+                return mac
+    # Το Android 11+ κρύβει τη MAC από το ADB.
+    return arp_mac_address(address.rsplit(":", 1)[0])
+
+
+# ---------- TVmedia Player χωρίς ADB (δέκτης της εφαρμογής στο τοπικό δίκτυο) ----------
+
+DIRECT_PORT = 8770
+
+
+def host_of(address: str) -> str:
+    return address.rpartition(":")[0] or address
+
+
+def _direct_request(host: str, path: str, payload: dict | None = None,
+                    timeout: float = 5.0) -> dict | None:
+    """GET (χωρίς payload) ή POST JSON στον δέκτη του TVmedia Player. None = δεν απάντησε."""
+    data = None if payload is None else json.dumps(payload).encode("utf-8")
+    request = urllib.request.Request(f"http://{host}:{DIRECT_PORT}{path}", data=data,
+                                     headers={"Content-Type": "application/json"})
+    try:
+        with _DIRECT_OPENER.open(request, timeout=timeout) as response:
+            body = json.loads(response.read(64 * 1024) or b"{}")
+    except urllib.error.HTTPError as exc:
+        try:
+            body = json.loads(exc.read(64 * 1024) or b"{}")
+        except ValueError:
+            body = {}
+        body.setdefault("ok", False)
+        body.setdefault("error", f"HTTP {exc.code}")
+    except (OSError, ValueError):
+        return None
+    return body if isinstance(body, dict) else None
+
+
+# Χωρίς proxy: ο δέκτης είναι πάντα στο τοπικό δίκτυο.
+_DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def direct_player_info(host: str, timeout: float = 1.5) -> dict | None:
+    info = _direct_request(host, "/info", timeout=timeout)
+    return info if info and info.get("app") == "tvmedia" else None
+
+
+def direct_play(host: str, url: str, title: str = "", headers: dict | None = None,
+                live_mirror: bool = False) -> tuple[bool, str]:
+    payload = {"url": url, "title": title, "live_mirror": live_mirror}
+    for name, key in (("Referer", "referer"), ("Origin", "origin"), ("User-Agent", "user_agent")):
+        if headers and headers.get(name):
+            payload[key] = headers[name]
+    reply = _direct_request(host, "/play", payload, timeout=10)
+    if reply is None:
+        return False, "no response"
+    return bool(reply.get("ok")), str(reply.get("error", "ok"))
+
+
+def direct_status(host: str, timeout: float = 1.5) -> dict | None:
+    """Τι παίζει τώρα ο TVmedia Player της TV. None = δεν απάντησε."""
+    status = _direct_request(host, "/status", timeout=timeout)
+    return status if status and "state" in status else None
+
+
+def direct_control(host: str, action: str) -> bool:
+    reply = _direct_request(host, "/control", {"action": action}, timeout=4)
+    return bool(reply and reply.get("ok"))
+
+
+def tv_alive_quick(address: str) -> bool:
+    """Γρήγορος έλεγχος αν η TV είναι ανοιχτή (ADB ή Google Cast), χωρίς ping."""
+    host = host_of(address)
+    for port in (int(address.rpartition(":")[2] or DEFAULT_ADB_PORT), 8008, 8009):
+        try:
+            with socket.create_connection((host, port), timeout=0.6):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def direct_stop(host: str) -> bool:
+    reply = _direct_request(host, "/stop", {}, timeout=5)
+    return bool(reply and reply.get("ok"))
+
+
+def _local_ipv4_addresses() -> list[str]:
+    addresses = set()
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            addresses.add(info[4][0])
+    except OSError:
+        pass
+    try:  # η διεύθυνση της κύριας σύνδεσης (χωρίς να στέλνεται τίποτα)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("192.168.1.1", 9))
+            addresses.add(sock.getsockname()[0])
+    except OSError:
+        pass
+    return [a for a in addresses if a.startswith(("192.168.", "10.", "172.")) and not a.endswith(".1.1")]
+
+
+def scan_direct_players(timeout: float = 1.0) -> list[tuple[str, str]]:
+    """Ψάχνει TVmedia Player στο τοπικό δίκτυο (/24 κάθε κάρτας δικτύου). [(ip, όνομα)]"""
+    hosts = []
+    for local in _local_ipv4_addresses():
+        prefix = local.rpartition(".")[0]
+        hosts += [f"{prefix}.{i}" for i in range(1, 255) if f"{prefix}.{i}" != local]
+    found: list[tuple[str, str]] = []
+    lock = threading.Lock()
+
+    def probe(host: str):
+        try:
+            with socket.create_connection((host, DIRECT_PORT), timeout=timeout):
+                pass
+        except OSError:
+            return
+        info = direct_player_info(host, timeout=2)
+        if info:
+            with lock:
+                found.append((host, str(info.get("name") or host)))
+
+    threads = [threading.Thread(target=probe, args=(h,), daemon=True) for h in hosts]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout + 3)
+    return sorted(found)
+
+
+def send_wake_on_lan(mac: str, host: str):
+    """Στέλνει το "μαγικό πακέτο" (6×FF + 16×MAC) σε broadcast του δικτύου της TV."""
+    packet = b"\xff" * 6 + bytes.fromhex(mac.replace(":", "")) * 16
+    subnet_broadcast = ".".join(host.split(".")[:3] + ["255"])
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        for target in ("255.255.255.255", subnet_broadcast, host):
+            for port in (9, 7):
+                try:
+                    sock.sendto(packet, (target, port))
+                except OSError:
+                    pass
+
+
+def adb_wake(address: str):
+    """Ξυπνάει την TV αν είναι σε αδράνεια (αν είναι ήδη ανοιχτή, δεν κάνει τίποτα)."""
+    adb_shell(address, "input keyevent KEYCODE_WAKEUP", timeout=10)
+
+
+def adb_play_player(address: str, url: str, title: str = "", headers: dict | None = None,
+                    live_mirror: bool = False, timeout: int = 30) -> tuple[bool, str]:
+    """Ανοίγει το βίντεο στον TVmedia Player. Ο player στέλνει ο ίδιος τα headers
+    (Referer κλπ.), οπότε δεν χρειάζεται το proxy του υπολογιστή."""
+    parts = [f"am start -n {PLAYER_ACTIVITY} -a android.intent.action.VIEW -d {shell_quote(url)}"]
+    if live_mirror:
+        parts.append("--ez live_mirror true")
+    extras = {"title": title}
+    for name, extra in (("Referer", "referer"), ("Origin", "origin"), ("User-Agent", "user_agent")):
+        extras[extra] = (headers or {}).get(name, "")
+    for key, value in extras.items():
+        if value:
+            parts.append(f"--es {key} {shell_quote(value)}")
+    return _am_start(address, " ".join(parts), timeout)
+
+
+def adb_player_version(address: str) -> int | None:
+    """versionCode του TVmedia Player στην TV: 0 αν δεν είναι εγκατεστημένος,
+    None αν ο έλεγχος απέτυχε."""
+    ok, output = adb_shell(address, f"dumpsys package {PLAYER_PACKAGE}", timeout=20)
+    if not ok:
+        return None
+    match = re.search(r"versionCode=(\d+)", output)
+    return int(match.group(1)) if match else 0
+
+
+def adb_stop_players(address: str) -> tuple[bool, str]:
+    adb_shell(address, f"am force-stop {PLAYER_PACKAGE}", timeout=10)
+    return adb_stop_vlc(address)
+
+
+def bundled_player_apk() -> str | None:
+    """Το APK του TVmedia Player: μέσα στο exe, ή το build του φακέλου android/."""
+    if getattr(sys, "frozen", False):
+        candidates = [os.path.join(sys._MEIPASS, "apk", "TVmediaPlayer.apk")]
+    else:
+        candidates = [
+            resource_path(os.path.join("apk", "TVmediaPlayer.apk")),
+            resource_path(os.path.join("android", "app", "build", "outputs", "apk", "release", "app-release.apk")),
+        ]
+    return next((path for path in candidates if os.path.isfile(path)), None)
 
 
 # ---------- Τοπικός server για την επέκταση browser ----------
@@ -332,13 +582,23 @@ def _make_control_handler(app: "CastApp"):
             pass
 
         def _origin_allowed(self) -> bool:
-            return self.headers.get("Origin", "").startswith(ALLOWED_ORIGIN_PREFIXES)
+            # Οι ιστοσελίδες στέλνουν πάντα Origin: απορρίπτουμε όσες δεν είναι η επέκταση.
+            # Χωρίς Origin = επέκταση (ο Chrome δεν το στέλνει σε GET με host permissions)
+            # ή πρόγραμμα του ίδιου υπολογιστή.
+            origin = self.headers.get("Origin")
+            if origin is None or origin.startswith(ALLOWED_ORIGIN_PREFIXES):
+                return True
+            app.log(t("request_rejected", origin=origin[:100], path=self.path[:60]))
+            return False
 
         def _reply(self, status: int, body: dict | None = None):
+            if status >= 400 and status != 403 and self.path != "/ipc":  # τα 403 καταγράφονται ήδη
+                app.log(t("request_failed", status=status, path=self.path.split("?")[0][:60],
+                          error=(body or {}).get("error", "")))
             self.send_response(status)
-            if self._origin_allowed():
+            if self.headers.get("Origin", "").startswith(ALLOWED_ORIGIN_PREFIXES):
                 self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
-                self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
+                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
                 self.send_header("Access-Control-Allow-Headers", "Content-Type")
             if body is not None:
                 payload = json.dumps(body).encode("utf-8")
@@ -349,10 +609,110 @@ def _make_control_handler(app: "CastApp"):
             else:
                 self.end_headers()
 
+        def _target(self, data: dict) -> str | None:
+            """Η TV που διάλεξε ο χρήστης στην επέκταση (IP ή IP:θύρα)."""
+            target = str(data.get("target", "")).strip()
+            if not target:
+                return None
+            target = normalize_address(target)
+            return target if re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{1,3}){3}:[0-9]{1,5}", target) else None
+
+        def do_GET(self):
+            split = urllib.parse.urlsplit(self.path)
+            if split.path != "/tvs":
+                self._reply(404, {"ok": False, "error": "not found"})
+                return
+            if not self._origin_allowed():
+                self._reply(403, {"ok": False, "error": "forbidden"})
+                return
+            refresh = urllib.parse.parse_qs(split.query).get("refresh", ["0"])[0] == "1"
+            self._reply(200, app.tv_choices(refresh))
+
         def do_OPTIONS(self):
             self._reply(204 if self._origin_allowed() else 403)
 
+        def _read_json(self) -> dict:
+            try:
+                length = min(int(self.headers.get("Content-Length", 0) or 0), 64 * 1024)
+                data = json.loads(self.rfile.read(length) or b"{}")
+                return data if isinstance(data, dict) else {}
+            except Exception:
+                return {}
+
+        def _handle_ipc(self):
+            # Από δεύτερη εκκίνηση του TVmedia (π.χ. δεξί κλικ σε αρχείο). Το token
+            # βρίσκεται μόνο στις ρυθμίσεις του χρήστη, οπότε καμία σελίδα δεν το ξέρει.
+            if not hmac.compare_digest(self.headers.get("X-TVmedia-Token", ""), app.ipc_token):
+                self._reply(403, {"ok": False, "error": "forbidden"})
+                return
+            data = self._read_json()
+            source = str(data.get("source", "")).strip()
+            if data.get("action") == "play" and source:
+                app.ui_queue.put(lambda: app.receive_external_source(source))
+            else:
+                app.ui_queue.put(app.show_window)
+            self._reply(200, {"ok": True})
+
+        def _handle_mirror(self):
+            """Μετάδοση καρτέλας από την επέκταση: start → πολλά chunk (WebM) → stop."""
+            split = urllib.parse.urlsplit(self.path)
+            session = urllib.parse.parse_qs(split.query).get("session", [""])[0]
+            media = app._media()
+
+            if split.path == "/mirror/start":
+                data = self._read_json()
+                title = str(data.get("title", "")).strip()[:200]
+                target = self._target(data)
+                if app.busy.is_set():
+                    self._reply(409, {"ok": False, "error": "busy"})
+                    return
+                token = media.create_live()
+                app.ui_queue.put(lambda: app.start_mirror(token, title, target))
+                self._reply(200, {"ok": True, "session": token})
+                return
+
+            stream = media.live(session)
+            if split.path == "/mirror/stop":
+                media.close_live(session)
+                self._reply(200, {"ok": True})
+            elif split.path == "/mirror/chunk":
+                length = int(self.headers.get("Content-Length", 0) or 0)
+                if stream is None or stream.closed or not 0 < length <= 32 * 1024 * 1024:
+                    self.rfile.read(min(length, 32 * 1024 * 1024))
+                    self._reply(410, {"ok": False, "error": "stopped"})  # η επέκταση σταματά
+                    return
+                stream.append(self.rfile.read(length))
+                self._reply(200, {"ok": True})
+            else:
+                self._reply(404, {"ok": False, "error": "not found"})
+
         def do_POST(self):
+            if self.path == "/ipc":
+                self._handle_ipc()
+                return
+            if self.path.startswith("/mirror/"):
+                if not self._origin_allowed():
+                    self._reply(403, {"ok": False, "error": "forbidden"})
+                    return
+                self._handle_mirror()
+                return
+            if self.path == "/ext-log":  # διάγνωση: βήματα της επέκτασης στις λεπτομέρειες
+                if self._origin_allowed():
+                    text = str(self._read_json().get("msg", ""))[:300].replace("\n", " ")
+                    app.log(f"[ext] {text}")
+                self._reply(204)
+                return
+            if self.path == "/install":
+                if not self._origin_allowed():
+                    self._reply(403, {"ok": False, "error": "forbidden"})
+                    return
+                if app.busy.is_set():
+                    self._reply(409, {"ok": False, "error": "busy"})
+                    return
+                target = self._target(self._read_json())
+                app.ui_queue.put(lambda: app.install_player(target))
+                self._reply(200, {"ok": True})
+                return
             if self.path != "/play":
                 self._reply(404, {"ok": False, "error": "not found"})
                 return
@@ -360,12 +720,8 @@ def _make_control_handler(app: "CastApp"):
                 self._reply(403, {"ok": False, "error": "forbidden"})
                 return
 
-            try:
-                length = min(int(self.headers.get("Content-Length", 0) or 0), 64 * 1024)
-                data = json.loads(self.rfile.read(length) or b"{}")
-                url = str(data.get("url", "")).strip()
-            except Exception:
-                url = ""
+            data = self._read_json()
+            url = str(data.get("url", "")).strip()
 
             if not url.lower().startswith(("http://", "https://")):
                 self._reply(400, {"ok": False, "error": "invalid url"})
@@ -374,7 +730,17 @@ def _make_control_handler(app: "CastApp"):
                 self._reply(409, {"ok": False, "error": "busy"})
                 return
 
-            app.ui_queue.put(lambda: app.receive_external_url(url))
+            # Η σελίδα/iframe από την οποία φορτώθηκε το βίντεο. Πολλοί servers
+            # δίνουν το βίντεο μόνο με αυτά τα headers (βλ. _play_worker).
+            headers = {}
+            for field, name in (("referer", "Referer"), ("origin", "Origin"), ("userAgent", "User-Agent")):
+                value = str(data.get(field, "")).strip()
+                if value and "\r" not in value and "\n" not in value and len(value) < 1000:
+                    headers[name] = value
+
+            title = str(data.get("title", "")).strip()[:200]
+            target = self._target(data)
+            app.ui_queue.put(lambda: app.receive_external_source(url, headers, title, target))
             self._reply(200, {"ok": True})
 
     return ControlHandler
@@ -382,11 +748,49 @@ def _make_control_handler(app: "CastApp"):
 
 # ---------- Παράθυρο ----------
 
+def is_url(text: str) -> bool:
+    return text.lower().startswith(("http://", "https://", "rtsp://", "rtmp://"))
+
+
+def url_works_without_headers(url: str) -> bool:
+    """Ελέγχει αν ο server δίνει το βίντεο σε σκέτο client όπως το VLC (χωρίς
+    Referer/cookies της σελίδας). Αν όχι, χρειάζεται το proxy του MediaServer."""
+    request = urllib.request.Request(url, headers={"User-Agent": "VLC/3.0.20 LibVLC/3.0.20", "Range": "bytes=0-1023"})
+    try:
+        with urllib.request.urlopen(request, timeout=8) as resp:
+            resp.read(1024)
+            return resp.status in (200, 206)
+    except Exception:
+        return False
+
+
+def looks_like_web_page(url: str, headers: dict | None = None) -> bool:
+    """True αν το link είναι ιστοσελίδα (HTML), π.χ. σελίδα embed ενός player, και
+    όχι το ίδιο το βίντεο. Σε αποτυχία ελέγχου επιστρέφει False (δοκιμάζουμε κανονικά)."""
+    if not url.lower().startswith(("http://", "https://")):
+        return False
+    request_headers = {"User-Agent": "Mozilla/5.0", "Range": "bytes=0-1023"}
+    request_headers.update(headers or {})
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=request_headers), timeout=6) as resp:
+            content_type = resp.headers.get("Content-Type", "").lower()
+            head = resp.read(512).lstrip().lower()
+    except Exception:
+        return False
+    return "text/html" in content_type or head.startswith((b"<!doctype html", b"<html"))
+
+
+def source_name(source: str) -> str:
+    return os.path.basename(source) if os.path.isfile(source) else source
+
+
 class CastApp:
-    def __init__(self, root: tk.Tk):
+    def __init__(self, root: tk.Tk, ipc_token: str, start_hidden: bool = False):
         self.root = root
-        self.root.geometry("580x660")
-        self.root.minsize(480, 560)
+        self.ipc_token = ipc_token
+        self._wol_tried = False
+        self.root.geometry("660x760")
+        self.root.minsize(520, 600)
 
         try:
             self.root.iconbitmap(resource_path("logo.ico"))
@@ -394,11 +798,17 @@ class CastApp:
             pass
 
         self.devices: dict[str, str] = {}  # εμφανιζόμενο όνομα -> διεύθυνση ADB
+        self.tv_status: dict[str, dict] = {}  # διεύθυνση -> τι παίζει (από τον TVmedia Player)
+        self._stopping = threading.Event()
         self.cast_browser = None
         self.ui_queue: queue.Queue = queue.Queue()
         self.control_server: http.server.ThreadingHTTPServer | None = None
+        self.media_server: MediaServer | None = None
+        self._media_lock = threading.Lock()
         self.busy = threading.Event()
         self.discovering = False
+        self.hidden = False
+        self.tray: pystray.Icon | None = None
         self.language_var = tk.StringVar(value=get_language())
 
         self._build_menu()
@@ -408,10 +818,18 @@ class CastApp:
         if last_address:
             self._set_address(last_address)
 
+        self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         self.root.after(100, self._drain_ui_queue)
         self._start_control_server()
+        self._start_tray()
+        self._sync_context_menu()
         self.refresh_devices()
-        self.url_entry.focus_set()
+        threading.Thread(target=self._poll_tvs, daemon=True).start()
+
+        if start_hidden:
+            self.hide_window()
+        else:
+            self.url_entry.focus_set()
 
     # ---------- Βοηθητικά για ασφαλή ενημέρωση UI από threads ----------
     def ui(self, func, *args):
@@ -427,6 +845,14 @@ class CastApp:
     def progress(self, percent: float):
         self.ui(self._set_progress, percent)
 
+    def notify(self, message: str):
+        """Ειδοποίηση των Windows — μόνο όταν το παράθυρο είναι κρυμμένο στο tray."""
+        if self.hidden and self.tray is not None:
+            try:
+                self.tray.notify(message, APP_NAME)
+            except Exception:
+                pass
+
     def _drain_ui_queue(self):
         try:
             while True:
@@ -439,6 +865,50 @@ class CastApp:
             pass
         self.root.after(100, self._drain_ui_queue)
 
+    # ---------- Tray ----------
+    def _tray_menu(self) -> pystray.Menu:
+        return pystray.Menu(
+            pystray.MenuItem(t("tray_open"), lambda: self.ui(self.show_window), default=True),
+            pystray.MenuItem(t("tray_stop"), lambda: self.ui(self.stop_vlc)),
+            pystray.MenuItem(t("tray_settings"), lambda: self.ui(self.show_settings)),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem(t("tray_exit"), lambda: self.ui(self.quit_app)),
+        )
+
+    def _start_tray(self):
+        try:
+            image = Image.open(resource_path("logo.png"))
+            self.tray = pystray.Icon(APP_NAME, image, APP_NAME, self._tray_menu())
+            threading.Thread(target=self.tray.run, daemon=True).start()
+        except Exception as exc:
+            self.tray = None
+            self._log_detail(t("internal_error", error=exc))
+
+    def show_window(self):
+        self.hidden = False
+        self.root.deiconify()
+        self.root.lift()
+        self.root.attributes("-topmost", True)
+        self.root.after(200, lambda: self.root.attributes("-topmost", False))
+        self.root.focus_force()
+
+    def hide_window(self):
+        self.hidden = True
+        self.root.withdraw()
+
+    def on_close(self):
+        if self.tray is not None and load_config().get("close_to_tray", True):
+            self.hide_window()
+            if not load_config().get("tray_notice_shown"):
+                update_config(tray_notice_shown=True)
+                self.tray.notify(t("tray_notice"), APP_NAME)
+        else:
+            self.quit_app()
+
+    def quit_app(self):
+        self.shutdown()
+        self.root.destroy()
+
     # ---------- UI ----------
     def _build_menu(self):
         menubar = tk.Menu(self.root)
@@ -448,6 +918,10 @@ class CastApp:
                 label=name, value=code, variable=self.language_var, command=self._change_language
             )
         menubar.add_cascade(label="Language / Γλώσσα", menu=language_menu)
+        menubar.add_command(label=t("menu_settings"), command=self.show_settings)
+        tv_menu = tk.Menu(menubar, tearoff=0)
+        tv_menu.add_command(label=t("menu_install_player"), command=self.install_player)
+        menubar.add_cascade(label=t("menu_tv"), menu=tv_menu)
         help_menu = tk.Menu(menubar, tearoff=0)
         help_menu.add_command(label=t("menu_about"), command=self.show_about)
         menubar.add_cascade(label=t("menu_help"), menu=help_menu)
@@ -463,7 +937,7 @@ class CastApp:
         url = self.url_entry.get()
         address = self.adb_address_entry.get()
         log = self.details_text.get("1.0", "end-1c")
-        selection = self.device_list.curselection()
+        details_visible = self.details_visible
 
         for widget in self.root.winfo_children():
             widget.destroy()
@@ -476,16 +950,19 @@ class CastApp:
         self.details_text.insert("1.0", log + "\n" if log else "")
         self.details_text.see("end")
         self.details_text.configure(state="disabled")
-        for label in self.devices:
-            self.device_list.insert(tk.END, label)
-        if selection:
-            self.device_list.selection_set(selection[0])
+        if details_visible:
+            self._toggle_details()
         self._set_busy(self.busy.is_set())
         if self.discovering:
             self.refresh_btn.state(["disabled"])
             self.status_var.set(t("searching_tvs"))
         else:
             self.status_var.set(t("ready"))
+
+        if self.tray is not None:
+            self.tray.menu = self._tray_menu()
+            self.tray.update_menu()
+        self._sync_context_menu()
 
     def show_about(self):
         dialog = tk.Toplevel(self.root)
@@ -510,87 +987,271 @@ class CastApp:
         ttk.Label(dialog, text=t("about_author")).pack()
         ttk.Label(dialog, text=t("about_desc"), wraplength=280, justify="center").pack(pady=(8, 16), padx=20)
         ttk.Button(dialog, text=t("close"), command=dialog.destroy).pack(pady=(0, 18))
-
-        dialog.update_idletasks()
-        x = self.root.winfo_rootx() + (self.root.winfo_width() - dialog.winfo_width()) // 2
-        y = self.root.winfo_rooty() + (self.root.winfo_height() - dialog.winfo_height()) // 2
-        dialog.geometry(f"+{x}+{y}")
+        self._center(dialog)
         dialog.grab_set()
 
+    def _center(self, dialog: tk.Toplevel):
+        dialog.update_idletasks()
+        if self.hidden:
+            x = (dialog.winfo_screenwidth() - dialog.winfo_width()) // 2
+            y = (dialog.winfo_screenheight() - dialog.winfo_height()) // 2
+        else:
+            x = self.root.winfo_rootx() + (self.root.winfo_width() - dialog.winfo_width()) // 2
+            y = self.root.winfo_rooty() + (self.root.winfo_height() - dialog.winfo_height()) // 2
+        dialog.geometry(f"+{max(0, x)}+{max(0, y)}")
+
     def _build_ui(self):
+        """Κύριο παράθυρο: τι θα παίξει (πάνω), οι τηλεοράσεις του σπιτιού με αυτό που παίζει
+        η καθεμία (κέντρο), κατάσταση και λεπτομέρειες (κάτω)."""
         self.root.title(t("window_title", app=APP_NAME))
-        pad = {"padx": 10, "pady": 6}
+        self.root.configure(bg=ui.BG)
+        self.tiles: dict[str, ui.TvTile] = {}
 
-        url_frame = ttk.Frame(self.root)
-        url_frame.pack(fill="x", **pad)
-        ttk.Label(url_frame, text=t("url_label")).pack(anchor="w")
-        url_row = ttk.Frame(url_frame)
-        url_row.pack(fill="x", pady=(2, 0))
-        self.url_entry = ttk.Entry(url_row)
-        self.url_entry.pack(side="left", fill="x", expand=True)
-        self.url_entry.bind("<Return>", lambda e: self.play_via_vlc())
-        ttk.Button(url_row, text=t("paste_btn"), command=self.paste_url).pack(side="left", padx=(6, 0))
-
-        devices_frame = ttk.Frame(self.root)
-        devices_frame.pack(fill="both", expand=True, **pad)
-        header_row = ttk.Frame(devices_frame)
-        header_row.pack(fill="x")
-        ttk.Label(header_row, text=t("tvs_label")).pack(side="left")
-        self.refresh_btn = ttk.Button(header_row, text=t("refresh_btn"), command=self.refresh_devices)
+        header = tk.Frame(self.root, bg=ui.BG)
+        header.pack(fill="x", padx=18, pady=(14, 8))
+        try:
+            logo = tk.PhotoImage(file=resource_path("logo.png"))
+            factor = max(1, logo.width() // 28)
+            logo = logo.subsample(factor, factor)
+            logo_label = tk.Label(header, image=logo, bg=ui.BG)
+            logo_label.image = logo
+            logo_label.pack(side="left", padx=(0, 10))
+        except tk.TclError:
+            pass
+        tk.Label(header, text=APP_NAME, bg=ui.BG, fg=ui.TEXT, font=ui.FONT_TITLE).pack(side="left")
+        self.refresh_btn = ui.FlatButton(header, t("tv_search_btn"), self.refresh_devices, kind="ghost",
+                                         font=ui.FONT)
         self.refresh_btn.pack(side="right")
 
-        self.device_list = tk.Listbox(devices_frame, height=5, exportselection=False)
-        self.device_list.pack(fill="both", expand=True, pady=(4, 0))
-        self.device_list.bind("<<ListboxSelect>>", self._on_device_selected)
-        self.device_list.bind("<Double-Button-1>", lambda e: self.play_via_vlc())
+        # ---------- τι θα παίξει ----------
+        source = tk.Frame(self.root, bg=ui.SURFACE, padx=14, pady=12)
+        source.pack(fill="x", padx=18)
+        tk.Label(source, text=t("source_title"), bg=ui.SURFACE, fg=ui.MUTED, font=ui.FONT_SMALL,
+                 anchor="w").pack(fill="x")
+        row = tk.Frame(source, bg=ui.SURFACE)
+        row.pack(fill="x", pady=(4, 10))
+        self.url_entry = tk.Entry(row, bg=ui.BG, fg=ui.TEXT, insertbackground=ui.TEXT, relief="flat",
+                                  font=ui.FONT, highlightthickness=1, highlightbackground=ui.LINE,
+                                  highlightcolor=ui.ACCENT, selectbackground=ui.ACCENT)
+        self.url_entry.pack(side="left", fill="x", expand=True, ipady=6)
+        self.url_entry.bind("<Return>", lambda e: self.play_via_vlc())
+        ui.FlatButton(row, t("paste_btn"), self.paste_url).pack(side="left", padx=(8, 0))
+        ui.FlatButton(row, t("browse_btn"), self.browse_file).pack(side="left", padx=(6, 0))
 
-        address_frame = ttk.Frame(self.root)
-        address_frame.pack(fill="x", **pad)
-        ttk.Label(address_frame, text=t("address_label")).pack(anchor="w")
-        self.adb_address_entry = ttk.Entry(address_frame)
-        self.adb_address_entry.pack(fill="x", pady=(2, 0))
-        self.adb_address_entry.bind("<Return>", lambda e: self.play_via_vlc())
+        actions = tk.Frame(source, bg=ui.SURFACE)
+        actions.pack(fill="x")
+        self.play_btn = ui.FlatButton(actions, t("play_btn"), self.play_via_vlc, kind="primary",
+                                      font=ui.FONT_BIG, pady=8)
+        self.play_btn.pack(side="left", fill="x", expand=True)
+        self.stop_btn = ui.FlatButton(actions, t("stop_btn"), self.stop_vlc, font=ui.FONT_BIG, pady=8)
+        self.stop_btn.pack(side="left", padx=(8, 0))
+        tk.Label(source, text=t("drop_hint"), bg=ui.SURFACE, fg=ui.DIM, font=ui.FONT_SMALL,
+                 anchor="w").pack(fill="x", pady=(8, 0))
 
-        controls_frame = ttk.Frame(self.root)
-        controls_frame.pack(fill="x", **pad)
-        self.play_btn = ttk.Button(controls_frame, text=t("play_btn"), command=self.play_via_vlc)
-        self.play_btn.pack(side="left", fill="x", expand=True, padx=(0, 4))
-        self.stop_btn = ttk.Button(controls_frame, text=t("stop_btn"), command=self.stop_vlc)
-        self.stop_btn.pack(side="left", padx=(4, 0))
-
-        progress_frame = ttk.Frame(self.root)
-        progress_frame.pack(fill="x", padx=10, pady=(0, 4))
-        self.progress_bar = ttk.Progressbar(progress_frame, mode="determinate", maximum=100)
+        # ---------- κάτω μέρος (πριν από τις TV, για να κρατάει πάντα τον χώρο του) ----------
+        bottom = tk.Frame(self.root, bg=ui.BG)
+        bottom.pack(fill="x", side="bottom")
+        self.progress_bar = ui.ProgressLine(bottom)
         self.progress_bar.pack(fill="x")
+        status_row = tk.Frame(bottom, bg=ui.BG)
+        status_row.pack(fill="x", padx=18, pady=(6, 10))
+        self.status_var = tk.StringVar(value=t("searching_tvs"))
+        tk.Label(status_row, textvariable=self.status_var, bg=ui.BG, fg=ui.MUTED, font=ui.FONT_SMALL,
+                 anchor="w").pack(side="left", fill="x", expand=True)
+        self.details_btn = ui.FlatButton(status_row, t("details_show"), self._toggle_details, kind="ghost",
+                                         font=ui.FONT_SMALL, padx=6, pady=2)
+        self.details_btn.pack(side="right")
+        ui.FlatButton(status_row, t("ext_short_edge"), lambda: self.install_extension("edge"), kind="ghost",
+                      font=ui.FONT_SMALL, padx=6, pady=2).pack(side="right")
+        ui.FlatButton(status_row, t("ext_short_chrome"), lambda: self.install_extension("chrome"), kind="ghost",
+                      font=ui.FONT_SMALL, padx=6, pady=2).pack(side="right")
 
-        extension_frame = ttk.Frame(self.root)
-        extension_frame.pack(fill="x", **pad)
-        ttk.Label(extension_frame, text=t("ext_label")).pack(anchor="w")
-        extension_row = ttk.Frame(extension_frame)
-        extension_row.pack(fill="x", pady=(2, 0))
-        ttk.Button(
-            extension_row, text=t("install_chrome"), command=lambda: self.install_extension("chrome")
-        ).pack(side="left", expand=True, fill="x", padx=(0, 4))
-        ttk.Button(
-            extension_row, text=t("install_edge"), command=lambda: self.install_extension("edge")
-        ).pack(side="left", expand=True, fill="x", padx=(4, 0))
-
-        details_frame = ttk.Frame(self.root)
-        details_frame.pack(fill="both", expand=True, **pad)
-        details_header = ttk.Frame(details_frame)
+        self.details_frame = tk.Frame(self.root, bg=ui.BG)
+        details_header = tk.Frame(self.details_frame, bg=ui.BG)
         details_header.pack(fill="x")
-        ttk.Label(details_header, text=t("details_label")).pack(side="left")
-        ttk.Button(details_header, text=t("clear_btn"), command=self._clear_details).pack(side="right")
-        self.details_text = tk.Text(details_frame, height=8, state="disabled", wrap="word")
-        self.details_text.pack(fill="both", expand=True, pady=(2, 0))
+        tk.Label(details_header, text=t("details_label"), bg=ui.BG, fg=ui.MUTED,
+                 font=ui.FONT_SMALL).pack(side="left")
+        ui.FlatButton(details_header, t("clear_btn"), self._clear_details, kind="ghost", font=ui.FONT_SMALL,
+                      padx=6, pady=1).pack(side="right")
+        self.details_text = tk.Text(self.details_frame, height=8, state="disabled", wrap="word", bg=ui.SURFACE,
+                                    fg=ui.MUTED, insertbackground=ui.TEXT, relief="flat", font=ui.FONT_SMALL,
+                                    padx=8, pady=6, highlightthickness=0, selectbackground=ui.ACCENT)
+        self.details_text.pack(fill="both", expand=True, pady=(4, 0))
+        self.details_visible = False
+
+        # ---------- τηλεοράσεις ----------
+        tvs_header = tk.Frame(self.root, bg=ui.BG)
+        tvs_header.pack(fill="x", padx=18, pady=(16, 6))
+        tk.Label(tvs_header, text=t("tvs_title"), bg=ui.BG, fg=ui.TEXT, font=ui.FONT_BIG).pack(side="left")
+        manual = tk.Frame(tvs_header, bg=ui.BG)
+        manual.pack(side="right")
+        tk.Label(manual, text=t("manual_address"), bg=ui.BG, fg=ui.MUTED, font=ui.FONT_SMALL).pack(side="left")
+        self.adb_address_entry = tk.Entry(manual, width=18, bg=ui.SURFACE, fg=ui.TEXT, insertbackground=ui.TEXT,
+                                          relief="flat", font=ui.FONT_SMALL, highlightthickness=1,
+                                          highlightbackground=ui.LINE, highlightcolor=ui.ACCENT)
+        self.adb_address_entry.pack(side="left", padx=(6, 0), ipady=3)
+        self.adb_address_entry.bind("<Return>", lambda e: self.play_via_vlc())
+        self.adb_address_entry.bind("<KeyRelease>", lambda e: self._sync_selection())
+
+        self.tv_grid = tk.Frame(self.root, bg=ui.BG)
+        self.tv_grid.pack(fill="both", expand=True, padx=18)
+        self.tv_grid.bind("<Configure>", lambda e: self._layout_tiles())
+        self.tvs_empty = tk.Label(self.tv_grid, text=t("tvs_empty"), bg=ui.BG, fg=ui.MUTED, font=ui.FONT,
+                                  justify="left", anchor="nw", wraplength=520)
 
         self._enable_clipboard(self.url_entry)
         self._enable_clipboard(self.adb_address_entry)
         self._enable_clipboard(self.details_text, readonly=True)
+        self._enable_drop(self.root)
+        self._rebuild_tiles()
 
-        self.status_var = tk.StringVar(value=t("searching_tvs"))
-        status_bar = ttk.Label(self.root, textvariable=self.status_var, anchor="w", relief="sunken", padding=(6, 2))
-        status_bar.pack(fill="x", side="bottom")
+    # ---------- Τηλεοράσεις: «οθόνες» με αυτό που παίζει η καθεμία ----------
+
+    def _tile_texts(self) -> dict:
+        keys = ("state_playing", "state_paused", "state_buffering", "state_ended", "state_idle",
+                "state_no_player", "state_offline", "state_checking", "casting", "live", "install",
+                "screen_idle", "screen_no_player", "screen_off", "no_adb")
+        return {key: t(f"tv_{key}") for key in keys}
+
+    def _tv_entries(self) -> dict[str, str]:
+        """διεύθυνση -> όνομα: όσες βρέθηκαν τώρα + όσες ξέρουμε από πριν."""
+        entries = dict(load_config().get("known_tvs", {}))
+        for label, address in self.devices.items():
+            entries[address] = label.rsplit("  (", 1)[0]
+        return dict(sorted(entries.items(), key=lambda item: item[1].casefold()))
+
+    def _rebuild_tiles(self):
+        entries = self._tv_entries()
+        for address in list(self.tiles):
+            if address not in entries:
+                self.tiles.pop(address).destroy()
+        texts = self._tile_texts()
+        for address, name in entries.items():
+            tile = self.tiles.get(address)
+            if tile is None:
+                tile = ui.TvTile(self.tv_grid, address, name, texts, on_select=self._set_address,
+                                 on_toggle=self._tv_toggle, on_stop=self._tv_stop, on_install=self._tv_install,
+                                 on_adb_info=self.show_adb_info)
+                tile.update_status(self.tv_status.get(address, {"kind": "checking"}))
+                self.tiles[address] = tile
+            elif tile.name != name:
+                tile.name = name
+                tile.name_label.configure(text=name)
+        self._layout_tiles()
+        self._sync_selection()
+
+    def _layout_tiles(self):
+        width = self.tv_grid.winfo_width()
+        columns = max(1, min(3, width // 250)) if width > 1 else 2
+        if not self.tiles:
+            self.tvs_empty.grid(row=0, column=0, sticky="nw")
+            return
+        self.tvs_empty.grid_forget()
+        for column in range(3):
+            self.tv_grid.columnconfigure(column, weight=1 if column < columns else 0,
+                                         uniform="tv" if column < columns else "")
+        for index, tile in enumerate(self.tiles.values()):
+            row, column = divmod(index, columns)
+            tile.grid(row=row, column=column, sticky="new", padx=(0 if column == 0 else 8, 0), pady=(0, 8))
+
+    def _sync_selection(self):
+        typed = self.adb_address_entry.get().strip()
+        current = normalize_address(typed) if typed else ""
+        for address, tile in self.tiles.items():
+            if tile.selected != (address == current):
+                tile.set_selected(address == current)
+        tile = self.tiles.get(current)
+        self.play_btn.configure(text=t("play_to_named", name=tile.name) if tile else t("play_btn"))
+
+    def _poll_tvs(self):
+        """Thread: κάθε λίγα δευτερόλεπτα ρωτάει κάθε TV τι παίζει."""
+        while not self._stopping.is_set():
+            results = {}
+            lock = threading.Lock()
+
+            def check(address: str):
+                status = direct_status(host_of(address), timeout=1.5)
+                if status is not None:
+                    result = {"kind": "player", **status,
+                              "adb": tv_port_reachable(address, timeout=0.6)}
+                elif tv_alive_quick(address):
+                    result = {"kind": "no_player"}
+                else:
+                    result = {"kind": "offline"}
+                with lock:
+                    results[address] = result
+
+            threads = [threading.Thread(target=check, args=(a,), daemon=True) for a in list(self.tiles)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(4)
+            if results:
+                self.ui(self._apply_tv_status, dict(results))
+            self._stopping.wait(3)
+
+    def _apply_tv_status(self, results: dict):
+        self.tv_status.update(results)
+        for address, status in results.items():
+            tile = self.tiles.get(address)
+            if tile is not None:
+                tile.update_status(status)
+
+    def _tv_toggle(self, address: str):
+        def run():
+            direct_control(host_of(address), "toggle")
+            status = direct_status(host_of(address))
+            if status is not None:
+                self.ui(self._apply_tv_status, {address: {"kind": "player", **status}})
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _tv_stop(self, address: str):
+        if not self.busy.is_set():
+            self._start_task(self._stop_worker, address)
+
+    def _tv_install(self, address: str):
+        self._set_address(address)
+        self.install_player(address)
+
+    def _toggle_details(self):
+        self.details_visible = not self.details_visible
+        # Το παράθυρο μεγαλώνει/μικραίνει, ώστε οι λεπτομέρειες να μην κρύβουν τις TV.
+        extra = 170
+        width, height = self.root.winfo_width(), self.root.winfo_height()
+        if self.details_visible:
+            self.details_frame.pack(fill="x", padx=18, pady=(0, 4), side="bottom", before=self.tv_grid)
+            self.details_btn.configure(text=t("details_hide"))
+            room = self.root.winfo_screenheight() - self.root.winfo_rooty() - 60
+            self.root.geometry(f"{width}x{min(height + extra, max(height, room))}")
+        else:
+            self.details_frame.pack_forget()
+            self.details_btn.configure(text=t("details_show"))
+            self.root.geometry(f"{width}x{max(600, height - extra)}")
+
+    def _enable_drop(self, widget):
+        """Drag & drop αρχείου ή link οπουδήποτε στο παράθυρο."""
+        if TkinterDnD is None:
+            return
+        try:
+            widget.drop_target_register(DND_FILES, DND_TEXT)
+            widget.dnd_bind("<<Drop>>", self._on_drop)
+        except Exception:
+            return
+        for child in widget.winfo_children():
+            if not isinstance(child, tk.Menu):
+                self._enable_drop(child)
+
+    def _on_drop(self, event):
+        items = self.root.tk.splitlist(event.data)
+        if items and os.path.isfile(items[0]):
+            source = items[0]
+        else:
+            source = event.data.strip()
+        self.url_entry.delete(0, tk.END)
+        self.url_entry.insert(0, source)
+        self.play_via_vlc()
+        return event.action
 
     def _enable_clipboard(self, widget, readonly: bool = False):
         """Δεξί κλικ μενού + Ctrl+C/V/X/A. Τα shortcuts πιάνονται από το keycode,
@@ -645,9 +1306,28 @@ class CastApp:
         self.url_entry.delete(0, tk.END)
         self.url_entry.insert(0, text)
 
+    def browse_file(self):
+        patterns = " ".join(f"*{ext}" for ext in winintegration.VIDEO_EXTENSIONS)
+        path = filedialog.askopenfilename(
+            parent=self.root,
+            title=t("browse_title"),
+            filetypes=[(t("video_files"), patterns), (t("all_files"), "*.*")],
+        )
+        if path:
+            self.url_entry.delete(0, tk.END)
+            self.url_entry.insert(0, os.path.normpath(path))
+
     def _log_detail(self, message: str):
+        line = f"[{time.strftime('%H:%M:%S')}] {message}\n"
+        try:  # και σε αρχείο, για διάγνωση προβλημάτων
+            if os.path.exists(LOG_PATH) and os.path.getsize(LOG_PATH) > 1024 * 1024:
+                os.replace(LOG_PATH, LOG_PATH + ".old")
+            with open(LOG_PATH, "a", encoding="utf-8") as f:
+                f.write(time.strftime("%Y-%m-%d ") + line)
+        except OSError:
+            pass
         self.details_text.configure(state="normal")
-        self.details_text.insert("end", f"[{time.strftime('%H:%M:%S')}] {message}\n")
+        self.details_text.insert("end", line)
         self.details_text.see("end")
         self.details_text.configure(state="disabled")
 
@@ -657,18 +1337,174 @@ class CastApp:
         self.details_text.configure(state="disabled")
 
     def _set_progress(self, percent: float):
-        self.progress_bar["value"] = max(0.0, min(100.0, percent))
+        self.progress_bar.set(percent)
 
     def _set_address(self, address: str):
         self.adb_address_entry.delete(0, tk.END)
         self.adb_address_entry.insert(0, address)
+        self._sync_selection()
 
     def _set_busy(self, busy: bool):
         state = ["disabled"] if busy else ["!disabled"]
         self.play_btn.state(state)
         self.stop_btn.state(state)
 
-    # ---------- Επέκταση browser ----------
+    # ---------- Ρυθμίσεις ----------
+    def _sync_context_menu(self):
+        try:
+            if load_config().get("context_menu", True):
+                winintegration.register_context_menu(t("context_menu_label"))
+            else:
+                winintegration.unregister_context_menu()
+        except OSError as exc:
+            self._log_detail(t("settings_error", error=exc))
+
+    def show_settings(self):
+        cfg = load_config()
+        dialog = tk.Toplevel(self.root)
+        dialog.title(t("settings_title"))
+        dialog.resizable(False, False)
+        if not self.hidden:
+            dialog.transient(self.root)
+        dialog.attributes("-topmost", True)
+        try:
+            dialog.iconbitmap(resource_path("logo.ico"))
+        except tk.TclError:
+            pass
+
+        body = ttk.Frame(dialog, padding=16)
+        body.pack(fill="both", expand=True)
+
+        ttk.Label(body, text=t("settings_target")).pack(anchor="w")
+        mode_var = tk.StringVar(value="ask" if cfg.get("target_mode") == "ask" else "default")
+        ttk.Radiobutton(body, text=t("settings_ask"), value="ask", variable=mode_var).pack(anchor="w", pady=(6, 0))
+        ttk.Radiobutton(body, text=t("settings_default"), value="default", variable=mode_var).pack(anchor="w", pady=(4, 0))
+
+        choices = dict(self.devices)
+        default_address = cfg.get("default_tv_address") or cfg.get("last_address") or ""
+        if default_address and default_address not in choices.values():
+            choices[cfg.get("default_tv_label") or default_address] = default_address
+        labels = list(choices)
+        tv_var = tk.StringVar()
+        for label, address in choices.items():
+            if address == default_address:
+                tv_var.set(label)
+        if not tv_var.get() and labels:
+            tv_var.set(labels[0])
+        combo = ttk.Combobox(body, textvariable=tv_var, values=labels, state="readonly", width=48)
+        combo.pack(anchor="w", padx=(22, 0), pady=(4, 0))
+        if not labels:
+            ttk.Label(body, text=t("settings_no_tvs"), foreground="gray").pack(anchor="w", padx=(22, 0))
+
+        ttk.Separator(body).pack(fill="x", pady=12)
+        ttk.Label(body, text=t("settings_player")).pack(anchor="w")
+        player_var = tk.StringVar(value="vlc" if cfg.get("player") == "vlc" else "tvmedia")
+        ttk.Radiobutton(body, text=t("settings_player_tvmedia"), value="tvmedia", variable=player_var).pack(anchor="w", pady=(6, 0))
+        ttk.Radiobutton(body, text=t("settings_player_vlc"), value="vlc", variable=player_var).pack(anchor="w", pady=(4, 0))
+
+        ttk.Separator(body).pack(fill="x", pady=12)
+        start_var = tk.BooleanVar(value=winintegration.is_start_with_windows())
+        tray_var = tk.BooleanVar(value=cfg.get("close_to_tray", True))
+        menu_var = tk.BooleanVar(value=cfg.get("context_menu", True))
+        ttk.Checkbutton(body, text=t("settings_start_windows"), variable=start_var).pack(anchor="w")
+        ttk.Checkbutton(body, text=t("settings_close_tray"), variable=tray_var).pack(anchor="w", pady=(4, 0))
+        ttk.Checkbutton(body, text=t("settings_context_menu"), variable=menu_var).pack(anchor="w", pady=(4, 0))
+
+        def save():
+            values = {
+                "target_mode": mode_var.get(),
+                "player": player_var.get(),
+                "close_to_tray": tray_var.get(),
+                "context_menu": menu_var.get(),
+            }
+            if tv_var.get() in choices:
+                values["default_tv_address"] = choices[tv_var.get()]
+                values["default_tv_label"] = tv_var.get()
+            update_config(**values)
+            try:
+                winintegration.set_start_with_windows(start_var.get())
+            except OSError as exc:
+                self._log_detail(t("settings_error", error=exc))
+            self._sync_context_menu()
+            self.status_var.set(t("settings_saved"))
+            dialog.destroy()
+
+        buttons = ttk.Frame(body)
+        buttons.pack(fill="x", pady=(16, 0))
+        ttk.Button(buttons, text=t("cancel"), command=dialog.destroy).pack(side="right")
+        ttk.Button(buttons, text=t("save"), command=save).pack(side="right", padx=(0, 6))
+        self._center(dialog)
+        dialog.focus_force()
+
+    def ask_target(self, source: str, callback, on_cancel=None):
+        """Παράθυρο επιλογής τηλεόρασης ('Ρώτα κάθε φορά')."""
+        choices = dict(self.devices)
+        current = self.adb_address_entry.get().strip()
+        if current and normalize_address(current) not in choices.values():
+            choices[normalize_address(current)] = normalize_address(current)
+
+        dialog = tk.Toplevel(self.root)
+        dialog.title(t("picker_title"))
+        dialog.resizable(False, False)
+        dialog.attributes("-topmost", True)
+        try:
+            dialog.iconbitmap(resource_path("logo.ico"))
+        except tk.TclError:
+            pass
+
+        body = ttk.Frame(dialog, padding=16)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text=t("picker_label", name=source_name(source)), wraplength=380).pack(anchor="w")
+        listbox = tk.Listbox(body, height=max(3, min(8, len(choices))), width=52, exportselection=False)
+        listbox.pack(fill="x", pady=(8, 0))
+        for label in choices:
+            listbox.insert(tk.END, label)
+        if choices:
+            listbox.selection_set(0)
+        remember_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(body, text=t("picker_remember"), variable=remember_var).pack(anchor="w", pady=(8, 0))
+
+        def play():
+            selection = listbox.curselection()
+            if not selection:
+                return
+            label = listbox.get(selection[0])
+            address = choices[label]
+            if remember_var.get():
+                update_config(target_mode="default", default_tv_address=address, default_tv_label=label)
+            dialog.destroy()
+            callback(address)
+
+        def cancel():
+            dialog.destroy()
+            if on_cancel:
+                on_cancel()
+
+        dialog.protocol("WM_DELETE_WINDOW", cancel)
+        buttons = ttk.Frame(body)
+        buttons.pack(fill="x", pady=(12, 0))
+        ttk.Button(buttons, text=t("cancel"), command=cancel).pack(side="right")
+        ttk.Button(buttons, text=t("picker_play"), command=play).pack(side="right", padx=(0, 6))
+        ttk.Button(buttons, text=t("refresh_btn"), command=self.refresh_devices).pack(side="left")
+        listbox.bind("<Double-Button-1>", lambda e: play())
+        dialog.bind("<Return>", lambda e: play())
+        dialog.bind("<Escape>", lambda e: cancel())
+        self._center(dialog)
+        dialog.focus_force()
+
+    def resolve_target(self, source: str, callback, on_cancel=None):
+        """Σε ποια TV πάει ένα link/αρχείο που ήρθε απ' έξω (δεξί κλικ, επέκταση, συντόμευση)."""
+        cfg = load_config()
+        if cfg.get("target_mode") == "ask":
+            self.ask_target(source, callback, on_cancel)
+            return
+        address = cfg.get("default_tv_address") or self.adb_address_entry.get().strip() or cfg.get("last_address")
+        if address:
+            callback(normalize_address(address))
+        else:
+            self.ask_target(source, callback, on_cancel)
+
+    # ---------- Εξωτερικές πηγές (επέκταση, δεξί κλικ, συντόμευση) ----------
     def _start_control_server(self):
         try:
             server = http.server.ThreadingHTTPServer(("127.0.0.1", CONTROL_SERVER_PORT), _make_control_handler(self))
@@ -679,14 +1515,102 @@ class CastApp:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self._log_detail(t("server_ready", port=CONTROL_SERVER_PORT))
 
-    def receive_external_url(self, url: str):
-        self.url_entry.delete(0, tk.END)
-        self.url_entry.insert(0, url)
-        self._log_detail(t("received_link", url=url))
-        if self.adb_address_entry.get().strip():
-            self.play_via_vlc()
+    def tv_choices(self, refresh: bool = False) -> dict:
+        """Οι γνωστές TV για την επέκταση (καλείται από thread του control server)."""
+        if refresh:
+            self.ui(lambda: None if self.discovering else self.refresh_devices())
+            time.sleep(0.5)
+            deadline = time.time() + 15
+            while self.discovering and time.time() < deadline:
+                time.sleep(0.3)
+        cfg = load_config()
+        tvs = {address: name for address, name in cfg.get("known_tvs", {}).items()}
+        for label, address in dict(self.devices).items():
+            tvs[address] = label.rsplit("  (", 1)[0]
+        default = ""
+        if cfg.get("target_mode") != "ask":
+            default = cfg.get("default_tv_address") or cfg.get("last_address") or ""
+        for address in (default, cfg.get("last_address")):
+            if address and address not in tvs:
+                tvs[address] = address.rpartition(":")[0]
+        return {
+            "ok": True,
+            "tvs": [{"address": a, "name": n, "ip": host_of(a)} for a, n in tvs.items()],
+            "default": default,
+        }
+
+    def receive_external_source(self, source: str, headers: dict | None = None, title: str = "",
+                                target: str | None = None):
+        if os.path.isfile(source):
+            self._log_detail(t("received_file", path=source))
+        elif is_url(source):
+            self._log_detail(t("received_link", url=source))
         else:
-            self.status_var.set(t("received_link_pick_tv"))
+            self._log_detail(t("file_not_found", path=source))
+            self.notify(t("file_not_found", path=source))
+            return
+        if self.busy.is_set():
+            self.status_var.set(t("busy_skip"))
+            self.notify(t("busy_skip"))
+            return
+        self.url_entry.delete(0, tk.END)
+        self.url_entry.insert(0, source)
+        if target:  # η TV που διάλεξε ο χρήστης στην επέκταση
+            update_config(last_address=target)
+            self._start_play(target, source, headers, title)
+            return
+        self.resolve_target(source, lambda address: self._start_play(address, source, headers, title))
+
+    def install_player(self, target: str | None = None):
+        """Εγκατάσταση/ενημέρωση του TVmedia Player σε μια TV (μενού ή επέκταση)."""
+        if self.busy.is_set():
+            self.status_var.set(t("busy_skip"))
+            return
+        if target is None:
+            typed = self.adb_address_entry.get().strip()
+            target = normalize_address(typed) if typed else None
+        if target:
+            self._start_task(self._install_player_worker, target)
+        else:
+            self.resolve_target(t("player_name_tvmedia"),
+                                lambda address: self._start_task(self._install_player_worker, address))
+
+    def _install_player_worker(self, address: str):
+        self.log(t("install_player_to", address=address))
+        target = address
+        address = self._connect(address)
+        if address is None:
+            self._explain_no_connection(target)
+            return
+        self.progress(20)
+        adb_wake(address)
+        if not self._install_tvmedia_player(address, update=bool(adb_player_version(address))):
+            self.notify(t("notify_failed"))
+            return
+        # Ανοίγει μία φορά, ώστε να ξεκινήσει ο δέκτης (για αποστολή χωρίς ADB).
+        adb_shell(address, f"am start -n {PLAYER_PACKAGE}/.MainActivity")
+        self.progress(100)
+        self.status(t("player_install_done"))
+        self.notify(t("player_install_done"))
+
+    def start_mirror(self, token: str, title: str, target: str | None = None):
+        """Η επέκταση ξεκίνησε μετάδοση καρτέλας: άνοιξέ την στην TV."""
+        label = title or t("mirror_default_title")
+        self._log_detail(t("mirror_received", title=label))
+        if self.busy.is_set():
+            self._media().close_live(token)
+            self.status_var.set(t("busy_skip"))
+            return
+
+        def go(address: str):
+            self._set_address(address)
+            self._start_task(self._mirror_worker, address, token, label)
+
+        if target:
+            update_config(last_address=target)
+            go(target)
+            return
+        self.resolve_target(label, go, on_cancel=lambda: self._media().close_live(token))
 
     def install_extension(self, browser_name: str):
         ext_dir = resource_path("extension")
@@ -726,6 +1650,7 @@ class CastApp:
         error = None
 
         mdns = adb_mdns_devices()
+        direct = scan_direct_players()
 
         cast_names: dict[str, str] = {}  # IP -> φιλικό όνομα
         try:
@@ -744,16 +1669,23 @@ class CastApp:
         for ip, name in cast_names.items():
             address = f"{ip}:{DEFAULT_ADB_PORT}"
             found[f"{name}  ({address})"] = address
+        known = set(found.values())
+        for ip, name in direct:
+            address = f"{ip}:{DEFAULT_ADB_PORT}"
+            if address not in known:
+                found[f"{name} · {t('direct_tv_label')}  ({ip})"] = address
 
         self.ui(self._on_discovery_done, found, error)
 
     def _on_discovery_done(self, found: dict[str, str], error: Exception | None):
         self.discovering = False
         self.devices = found
-        self.device_list.delete(0, tk.END)
-        for label in found:
-            self.device_list.insert(tk.END, label)
+        if found:  # για τη λίστα της επέκτασης, ακόμα κι αν η TV είναι κλειστή
+            known = load_config().get("known_tvs", {})
+            known.update({address: label.rsplit("  (", 1)[0] for label, address in found.items()})
+            update_config(known_tvs=known)
         self.refresh_btn.state(["!disabled"])
+        self._rebuild_tiles()
 
         if not found:
             msg = t("no_tv_found")
@@ -762,48 +1694,45 @@ class CastApp:
             self.status_var.set(msg)
             return
 
-        current = normalize_address(self.adb_address_entry.get()) if self.adb_address_entry.get().strip() else ""
-        addresses = list(found.values())
-        index = addresses.index(current) if current in addresses else 0
-        self.device_list.selection_clear(0, tk.END)
-        self.device_list.selection_set(index)
-        self._set_address(addresses[index])
+        if not self.adb_address_entry.get().strip():  # δεν αλλάζουμε την TV που διάλεξε ο χρήστης
+            self._set_address(next(iter(found.values())))
         self.status_var.set(t("found_tvs", n=len(found)))
-
-    def _on_device_selected(self, _event):
-        selection = self.device_list.curselection()
-        if selection:
-            address = self.devices.get(self.device_list.get(selection[0]))
-            if address:
-                self._set_address(address)
 
     # ---------- Ενέργειες ----------
     def play_via_vlc(self):
         if self.busy.is_set():
             return
-        url = self.url_entry.get().strip()
-        if not url:
+        source = self.url_entry.get().strip().strip('"')
+        if not source:
             messagebox.showwarning(APP_NAME, t("need_url"))
             return
-        if not url.lower().startswith(("http://", "https://", "rtsp://", "rtmp://")):
-            messagebox.showwarning(APP_NAME, t("bad_url"))
+        if not (is_url(source) or os.path.isfile(source)):
+            messagebox.showwarning(APP_NAME, t("bad_source"))
             return
         address = self.adb_address_entry.get().strip()
-        if not address:
-            messagebox.showwarning(APP_NAME, t("need_tv"))
+        if address:
+            self._start_play(normalize_address(address), source)
+        else:
+            self.resolve_target(source, lambda addr: self._start_play(addr, source))
+
+    def _start_play(self, address: str, source: str, headers: dict | None = None, title: str = ""):
+        if self.busy.is_set():
+            self.status_var.set(t("busy_skip"))
             return
-        self._start_task(self._play_worker, normalize_address(address), url)
+        self._set_address(address)
+        self._start_task(self._play_worker, address, source, headers, title)
 
     def stop_vlc(self):
         if self.busy.is_set():
             return
-        address = self.adb_address_entry.get().strip()
+        address = self.adb_address_entry.get().strip() or load_config().get("last_address")
         if not address:
             messagebox.showwarning(APP_NAME, t("need_tv"))
             return
         self._start_task(self._stop_worker, normalize_address(address))
 
     def _start_task(self, worker, *args):
+        self._wol_tried = False  # Wake-on-LAN μία φορά ανά ενέργεια
         self.busy.set()
         self._set_busy(True)
         self._set_progress(0)
@@ -814,11 +1743,135 @@ class CastApp:
             except Exception as exc:
                 self.log(t("unexpected_error", error=exc))
                 self.status(t("something_wrong"))
+                self.notify(t("notify_failed"))
             finally:
                 self.busy.clear()
                 self.ui(lambda: self._set_busy(False))
 
         threading.Thread(target=run, daemon=True).start()
+
+    def _media(self) -> MediaServer:
+        with self._media_lock:
+            if self.media_server is None:
+                self.media_server = MediaServer()
+            return self.media_server
+
+    # ---------- Wake-on-LAN (TV σε βαθιά αδράνεια, με κλειστό WiFi/δίκτυο) ----------
+
+    def _remember_mac(self, address: str, use_adb: bool = True):
+        """Κρατάει τη MAC της TV, για να μπορεί να την ξυπνήσει όταν δεν απαντά."""
+        host = host_of(address)
+        macs = load_config().get("tv_macs", {})
+        if host in macs:
+            return
+        mac = arp_mac_address(host) or (adb_mac_address(address) if use_adb else None)
+        if mac:
+            macs[host] = mac
+            update_config(tv_macs=macs)
+
+    def _wake_on_lan(self, address: str, check=None) -> bool:
+        """check(): True όταν η TV απαντά (προεπιλογή: η θύρα ADB)."""
+        check = check or (lambda: tv_port_reachable(address))
+        host = host_of(address)
+        mac = load_config().get("tv_macs", {}).get(host)
+        if not mac:
+            return False
+        self.log(t("wol_sending", mac=mac))
+        self.status(t("wol_status"))
+        send_wake_on_lan(mac, host)
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            time.sleep(2)
+            if check():
+                self.log(t("wol_woke"))
+                time.sleep(2)  # λίγος χρόνος να ξεκινήσει το ADB της TV
+                return True
+        self.log(t("wol_no_response"))
+        return False
+
+    def _find_direct(self, address: str) -> str | None:
+        """Ο δέκτης του TVmedia Player στην TV (χωρίς ADB): επιστρέφει το IP του ή None.
+        Ξυπνάει την TV με Wake-on-LAN και την ψάχνει στο δίκτυο αν άλλαξε IP."""
+        if load_config().get("player") == "vlc":
+            return None
+        host = host_of(address)
+        if direct_player_info(host):
+            return host
+        if host_alive(host):
+            return None  # η TV απαντά αλλά δεν έχει (ενεργό) τον player: θα πάει με ADB
+        self._wol_tried = True
+        if self._wake_on_lan(address, check=lambda: direct_player_info(host) is not None):
+            return host
+        # Ίσως η TV πήρε άλλο IP από τον router. Τη δεχόμαστε μόνο αν είναι η ίδια
+        # συσκευή (ίδια MAC), για να μην παίξει ποτέ σε άλλη τηλεόραση.
+        mac = load_config().get("tv_macs", {}).get(host)
+        if not mac:
+            return None
+        for found, _name in scan_direct_players():
+            if arp_mac_address(found) == mac:
+                self.log(t("direct_found_new", host=found))
+                new_address = f"{found}:{DEFAULT_ADB_PORT}"
+                self.ui(lambda: self._set_address(new_address))
+                macs = load_config().get("tv_macs", {})
+                macs[found] = mac
+                update_config(tv_macs=macs)
+                return found
+        return None
+
+    def _ensure_can_open(self, host: str):
+        """Ο player χρειάζεται την άδεια «Εμφάνιση πάνω από άλλες εφαρμογές» για να ανοίγει
+        μόνος του. Με ADB τη δίνουμε αυτόματα· χωρίς ADB εξηγούμε τι να κάνει ο χρήστης."""
+        info = direct_player_info(host) or {}
+        if info.get("overlay") is not False:
+            return
+        address = f"{host}:{DEFAULT_ADB_PORT}"
+        if tv_port_reachable(address, timeout=1) and adb_connect(address)[0] \
+                and adb_get_state(address) == "device":
+            adb_shell(address, f"appops set {PLAYER_PACKAGE} SYSTEM_ALERT_WINDOW allow")
+            self.log(t("overlay_granted"))
+            return
+        self.log(t("overlay_missing_log"))
+        self.ui(lambda: messagebox.showinfo(t("adb_needed_title"), t("overlay_missing_body"), parent=self.root))
+
+    def show_adb_info(self, address: str | None = None):
+        """Τι κερδίζεις με ενεργό ADB στην TV και πώς ενεργοποιείται."""
+        messagebox.showinfo(t("adb_needed_title"), t("adb_why_body"), parent=self.root)
+
+    def _play_direct(self, host: str, source: str, headers: dict | None, title: str):
+        self.log(t("direct_sending", host=host))
+        self._ensure_can_open(host)
+        if os.path.isfile(source):
+            url = self._media().publish(source, host)
+            self.log(t("serving_file", url=url))
+            title = title or os.path.splitext(os.path.basename(source))[0]
+        else:
+            url = source
+        self.status(t("starting_player"))
+        self.progress(85)
+        ok, error = direct_play(host, url, title, headers)
+        if not ok:
+            self.log(t("direct_failed", error=error))
+        else:
+            update_config(last_address=f"{host}:{DEFAULT_ADB_PORT}")
+            self._remember_mac(host, use_adb=False)
+        self._report_play(ok, source, url, title)
+
+    def _explain_no_connection(self, address: str):
+        """Η TV ανοιχτή αλλά χωρίς TVmedia Player και χωρίς ADB: εξήγησε τι να κάνει."""
+        host = host_of(address)
+        if tv_port_reachable(address, timeout=1) or not host_alive(host):
+            self.log(t("direct_hint"))
+            return
+        self.log(t("adb_off_log", host=host))
+        self.status(t("adb_off_status"))
+        self.notify(t("adb_off_status"))
+
+        def show():
+            if self.hidden:
+                self.show_window()
+            messagebox.showwarning(t("adb_off_title"), t("adb_off_body", host=host), parent=self.root)
+
+        self.ui(show)
 
     def _connect(self, address: str) -> str | None:
         """Συνδέεται στην TV και επιστρέφει τη διεύθυνση που δούλεψε (μπορεί να
@@ -829,9 +1882,18 @@ class CastApp:
             return None
 
         self.status(t("connecting", address=address))
-        if not tv_port_reachable(address):
+        if not tv_port_reachable(address) and not self._wol_tried and self._wake_on_lan(address):
+            pass  # ξύπνησε με Wake-on-LAN
+        elif not tv_port_reachable(address):
             self.log(t("not_responding_searching", address=address))
-            found = next((a for _name, a in adb_mdns_devices() if tv_port_reachable(a)), None)
+            # Η ίδια TV με άλλο IP: μόνο με ίδια MAC (αποθηκεύεται στην πρώτη σύνδεση),
+            # για να μην παίξει ποτέ σε άλλη τηλεόραση του σπιτιού.
+            mac = load_config().get("tv_macs", {}).get(host_of(address))
+            found = None
+            if mac:
+                found = next((a for _name, a in adb_mdns_devices()
+                              if host_of(a) != host_of(address) and tv_port_reachable(a)
+                              and arp_mac_address(host_of(a)) == mac), None)
             if not found:
                 self.log(t("tv_unreachable_log", hint=t("unreachable_hint")))
                 self.status(t("tv_unreachable_status"))
@@ -847,6 +1909,7 @@ class CastApp:
         if not ok and "authenticate" in output.lower():
             self.status(t("auth_status"))
             self.log(t("auth_hint"))
+            self.notify(t("auth_status"))
             for _ in range(15):
                 time.sleep(2)
                 ok, output = adb_connect(address)
@@ -870,6 +1933,7 @@ class CastApp:
                 deadline = time.time() + 30
                 self.status(t("auth_status"))
                 self.log(t("auth_hint"))
+                self.notify(t("auth_status"))
             time.sleep(1)
 
         if state != "device":
@@ -878,23 +1942,192 @@ class CastApp:
             return None
 
         update_config(last_address=address)
+        self._remember_mac(address)
         return address
 
-    def _play_worker(self, address: str, url: str):
+    def _play_worker(self, address: str, source: str, headers: dict | None = None, title: str = ""):
+        if not os.path.isfile(source) and looks_like_web_page(source, headers):
+            self.log(t("web_page_not_video"))
+            self.status(t("web_page_status"))
+            self.notify(t("web_page_status"))
+            return
         self.log(t("play_to", address=address))
+        host = self._find_direct(address)
+        if host:
+            self._play_direct(host, source, headers, title)
+            return
+        target = address
         address = self._connect(address)
         if address is None:
+            self._explain_no_connection(target)
             return
         self.progress(20)
 
-        installed = adb_is_vlc_installed(address)
-        if installed is False:
-            self.log(t("vlc_missing"))
-            if not self._install_vlc(address):
-                return
-        elif installed is None:
-            self.log(t("vlc_check_failed"))
+        adb_wake(address)
+        player = self._ready_player(address)
+        if player is None:
+            self.notify(t("notify_failed"))
+            return
         self.progress(85)
+
+        if player == "tvmedia":
+            self._play_with_player(address, source, headers, title)
+        else:
+            self._play_with_vlc(address, source, headers)
+
+    # ---------- Player στην TV (TVmedia Player ή VLC) ----------
+
+    def _player_installed(self, address: str, player: str) -> bool | None:
+        """True/False, ή None αν ο έλεγχος απέτυχε."""
+        if player == "vlc":
+            return adb_is_vlc_installed(address)
+        version = adb_player_version(address)
+        return None if version is None else version > 0
+
+    def _ready_player(self, address: str) -> str | None:
+        """Επιστρέφει τον player που θα παίξει ("tvmedia"/"vlc"), αφού τον εγκαταστήσει
+        αν χρειάζεται. Αν ο επιλεγμένος λείπει, ρωτάει τον χρήστη. None = ακύρωση/σφάλμα."""
+        chosen = "vlc" if load_config().get("player") == "vlc" else "tvmedia"
+        self.status(t("checking_player"))
+        state = self._player_installed(address, chosen)
+
+        if state is None:
+            self.log(t("player_check_failed"))
+            return chosen  # δοκιμάζουμε έτσι κι αλλιώς
+        if state:
+            if chosen == "tvmedia" and not self._update_player_if_needed(address):
+                return None
+            return chosen
+
+        if chosen == "tvmedia":
+            # Ο προεπιλεγμένος player: εγκαθίσταται χωρίς ερωτήσεις.
+            self.log(t("player_missing", player=t("player_name_tvmedia")))
+            return chosen if self._install_tvmedia_player(address) else None
+
+        other = "tvmedia"
+        other_installed = self._player_installed(address, other) is True
+        self.log(t("player_missing", player=t(f"player_name_{chosen}")))
+        self.status(t("player_missing_status"))
+        picked = self._ask_player_choice(chosen, other if other_installed else None)
+        if picked is None:
+            self.status(t("player_cancelled"))
+            return None
+        update_config(player=picked)
+        self.log(t("player_selected", player=t(f"player_name_{picked}")))
+
+        if picked == other and other_installed:
+            if picked == "tvmedia" and not self._update_player_if_needed(address):
+                return None
+            return picked
+        ok = self._install_tvmedia_player(address) if picked == "tvmedia" else self._install_vlc(address)
+        return picked if ok else None
+
+    def _ask_player_choice(self, missing: str, installed_other: str | None) -> str | None:
+        """Παράθυρο (στο UI thread) που ρωτάει ποιον player να εγκαταστήσει. Καλείται από
+        worker thread και περιμένει την απάντηση."""
+        result: dict[str, str | None] = {"player": None}
+        done = threading.Event()
+
+        def show():
+            dialog = tk.Toplevel(self.root)
+            dialog.title(t("player_dialog_title"))
+            dialog.resizable(False, False)
+            dialog.attributes("-topmost", True)
+            try:
+                dialog.iconbitmap(resource_path("logo.ico"))
+            except tk.TclError:
+                pass
+
+            def choose(player: str | None):
+                result["player"] = player
+                dialog.destroy()
+                done.set()
+
+            dialog.protocol("WM_DELETE_WINDOW", lambda: choose(None))
+            body = ttk.Frame(dialog, padding=18)
+            body.pack(fill="both", expand=True)
+            ttk.Label(body, text=t("player_dialog_text", player=t(f"player_name_{missing}")),
+                      wraplength=420, justify="left").pack(anchor="w")
+
+            for player in ("tvmedia", "vlc"):
+                use_existing = player == installed_other
+                frame = ttk.Frame(body)
+                frame.pack(fill="x", pady=(12, 0))
+                label = t("player_use_existing" if use_existing else "player_install",
+                          player=t(f"player_name_{player}"))
+                button = ttk.Button(frame, text=label, command=lambda p=player: choose(p))
+                button.pack(fill="x")
+                ttk.Label(frame, text=t(f"player_desc_{player}"), foreground="gray",
+                          wraplength=420, justify="left").pack(anchor="w", pady=(2, 0))
+                if player == "tvmedia":
+                    button.focus_set()
+
+            ttk.Label(body, text=t("player_dialog_note"), foreground="gray",
+                      wraplength=420, justify="left").pack(anchor="w", pady=(14, 0))
+            ttk.Button(body, text=t("cancel"), command=lambda: choose(None)).pack(anchor="e", pady=(12, 0))
+
+            dialog.update_idletasks()
+            x = self.root.winfo_screenwidth() // 2 - dialog.winfo_width() // 2
+            y = self.root.winfo_screenheight() // 3 - dialog.winfo_height() // 2
+            dialog.geometry(f"+{x}+{y}")
+            dialog.lift()
+            dialog.focus_force()
+
+        self.ui(show)
+        done.wait()
+        return result["player"]
+
+    def _update_player_if_needed(self, address: str) -> bool:
+        version = adb_player_version(address)
+        if version is None or version == 0 or version >= PLAYER_VERSION_CODE:
+            return True
+        return self._install_tvmedia_player(address, update=True)
+
+    def _install_tvmedia_player(self, address: str, update: bool = False) -> bool:
+        apk = bundled_player_apk()
+        if apk is None:
+            self.log(t("player_apk_missing"))
+            self.status(t("install_failed"))
+            return False
+        self.status(t("updating_player") if update else t("installing_player"))
+        self.progress(40)
+        ok, output = adb_install_apk(address, apk)
+        self.log(f"adb install: {output}")
+        if not ok:
+            if "space" in output.lower():
+                self.log(t("tv_no_space"))
+            self.status(t("install_failed"))
+            return False
+        self.log(t("player_installed"))
+        # Για να ανοίγει μόνος του όταν στέλνεις βίντεο χωρίς ADB («Εμφάνιση πάνω από άλλες εφαρμογές»).
+        adb_shell(address, f"appops set {PLAYER_PACKAGE} SYSTEM_ALERT_WINDOW allow")
+        return True
+
+    def _play_with_player(self, address: str, source: str, headers: dict | None, title: str):
+        if os.path.isfile(source):
+            url = self._media().publish(source, address.rpartition(":")[0])
+            self.log(t("serving_file", url=url))
+            title = title or os.path.splitext(os.path.basename(source))[0]
+        else:
+            url = source
+
+        self.status(t("starting_player"))
+        ok, output = adb_play_player(address, url, title, headers)
+        self.log(f"am start: {output}")
+        self._report_play(ok, source, url, title)
+
+    def _play_with_vlc(self, address: str, source: str, headers: dict | None):
+        if os.path.isfile(source):
+            url = self._media().publish(source, address.rpartition(":")[0])
+            self.log(t("serving_file", url=url))
+        elif headers and not url_works_without_headers(source):
+            # Ο server θέλει το Referer της σελίδας (συνηθισμένο σε embedded players)
+            # και το VLC της TV δεν μπορεί να το στείλει: το βίντεο περνάει μέσα από
+            # τον υπολογιστή, που προσθέτει τα headers.
+            url = self._media().publish_remote(source, headers, address.rpartition(":")[0])
+            self.log(t("proxying_stream"))
+        else:
+            url = source
 
         # Κλείνουμε τυχόν 'κολλημένο' VLC ώστε να ξεκινάει φρέσκο.
         adb_stop_vlc(address)
@@ -903,20 +2136,94 @@ class CastApp:
         self.status(t("starting_vlc"))
         ok, output = adb_play_vlc(address, url)
         self.log(f"am start: {output}")
+        self._report_play(ok, source, url)
+
+    def _report_play(self, ok: bool, source: str, url: str, title: str = ""):
         if ok:
             self.status(t("playing"))
             self.progress(100)
+            self.notify(t("notify_playing", name=title or source_name(source)))
+            if url != source:  # η TV διαβάζει από τον υπολογιστή
+                self.log(t("firewall_hint"))
         else:
             self.status(t("play_failed"))
+            self.notify(t("notify_failed"))
+
+    def _mirror_worker(self, address: str, token: str, title: str):
+        self.log(t("play_to", address=address))
+        # Η μετάδοση παίζει μόνο στον TVmedia Player, όποιον player κι αν έχει επιλέξει.
+        host = host_of(address) if direct_player_info(host_of(address)) else None
+        if host is None and load_config().get("player") != "vlc":
+            host = self._find_direct(address)
+        if host:
+            self.log(t("direct_sending", host=host))
+            self._ensure_can_open(host)
+            url = self._media().live_url(token, host)
+            self.log(t("mirror_serving", url=url))
+            self.status(t("starting_player"))
+            ok, error = direct_play(host, url, title, live_mirror=True)
+            if ok:
+                self.status(t("mirror_playing"))
+                self.progress(100)
+                self.notify(t("mirror_playing"))
+            else:
+                self.log(t("direct_failed", error=error))
+                self._media().close_live(token)
+                self.status(t("play_failed"))
+                self.notify(t("notify_failed"))
+            return
+        target = address
+        address = self._connect(address)
+        if address is None:
+            self._media().close_live(token)
+            self._explain_no_connection(target)
+            return
+        self.progress(20)
+        adb_wake(address)
+
+        # Η μετάδοση παίζει μόνο στον TVmedia Player (το VLC δεν έχει live WebM με μικρή καθυστέρηση).
+        installed = self._player_installed(address, "tvmedia")
+        if installed is False:
+            ok = self._install_tvmedia_player(address)
+        else:
+            ok = self._update_player_if_needed(address)
+        if not ok:
+            self._media().close_live(token)
+            self.notify(t("notify_failed"))
+            return
+        self.progress(85)
+
+        url = self._media().live_url(token, address.rpartition(":")[0])
+        self.log(t("mirror_serving", url=url))
+        self.status(t("starting_player"))
+        ok, output = adb_play_player(address, url, title, live_mirror=True)
+        self.log(f"am start: {output}")
+        if ok:
+            self.status(t("mirror_playing"))
+            self.progress(100)
+            self.notify(t("mirror_playing"))
+            self.log(t("firewall_hint"))
+        else:
+            self._media().close_live(token)
+            self.status(t("play_failed"))
+            self.notify(t("notify_failed"))
 
     def _stop_worker(self, address: str):
+        if self.media_server is not None:
+            self.media_server.close_live()  # σταματά και τη μετάδοση καρτέλας στην επέκταση
+        if direct_player_info(host_of(address)) and direct_stop(host_of(address)):
+            self.status(t("stopped"))
+            self.progress(100)
+            self.notify(t("stopped"))
+            return
         address = self._connect(address)
         if address is None:
             return
-        ok, output = adb_stop_vlc(address)
+        ok, output = adb_stop_players(address)
         if ok:
             self.status(t("stopped"))
             self.progress(100)
+            self.notify(t("stopped"))
         else:
             self.log(f"force-stop: {output}")
             self.status(t("stop_failed"))
@@ -955,6 +2262,8 @@ class CastApp:
             shutil.rmtree(os.path.dirname(apk_path), ignore_errors=True)
 
             if not ok:
+                if "space" in output.lower():
+                    self.log(t("tv_no_space"))
                 self.status(t("install_failed"))
                 return False
             self.log(t("vlc_installed"))
@@ -965,28 +2274,77 @@ class CastApp:
             return False
 
     def shutdown(self):
+        self._stopping.set()
+        if self.tray is not None:
+            try:
+                self.tray.stop()
+            except Exception:
+                pass
         if self.cast_browser is not None:
             try:
                 pychromecast.discovery.stop_discovery(self.cast_browser)
             except Exception:
                 pass
-        if self.control_server is not None:
-            try:
-                self.control_server.shutdown()
-            except Exception:
-                pass
+        for server in (self.control_server, self.media_server):
+            if server is not None:
+                try:
+                    server.shutdown()
+                except Exception:
+                    pass
+
+
+# ---------- Εκκίνηση ----------
+
+def parse_args(argv: list[str]) -> tuple[bool, str | None]:
+    """--minimized, και ένα αρχείο/link για αναπαραγωγή (--play X, ή σκέτο X όταν
+    ρίχνεις αρχείο πάνω στη συντόμευση)."""
+    minimized = "--minimized" in argv
+    source = None
+    rest = [a for a in argv if a != "--minimized"]
+    if "--play" in rest:
+        i = rest.index("--play")
+        source = rest[i + 1] if i + 1 < len(rest) else None
+    elif rest:
+        source = rest[0]
+    return minimized, source
+
+
+def ensure_ipc_token() -> str:
+    token = load_config().get("ipc_token")
+    if not token:
+        token = secrets.token_hex(16)
+        update_config(ipc_token=token)
+    return token
+
+
+def forward_to_running_instance(token: str, source: str | None) -> bool:
+    """Αν τρέχει ήδη το TVmedia, του στέλνει το αρχείο/link (ή να εμφανιστεί)."""
+    payload = {"action": "play", "source": source} if source else {"action": "show"}
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{CONTROL_SERVER_PORT}/ipc",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "X-TVmedia-Token": token},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=3) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
 
 
 def main():
+    minimized, source = parse_args(sys.argv[1:])
     set_language(load_config().get("language") or system_language())
-    root = tk.Tk()
-    app = CastApp(root)
+    token = ensure_ipc_token()
+    if forward_to_running_instance(token, source):
+        return
 
-    def on_close():
-        app.shutdown()
-        root.destroy()
-
-    root.protocol("WM_DELETE_WINDOW", on_close)
+    root = TkinterDnD.Tk() if TkinterDnD is not None else tk.Tk()
+    # Από δεξί κλικ/συντόμευση ξεκινά στο tray: παίζει χωρίς να ανοίγει το παράθυρο.
+    app = CastApp(root, token, start_hidden=minimized or bool(source))
+    if source:
+        root.after(800, lambda: app.receive_external_source(source))
     root.mainloop()
 
 

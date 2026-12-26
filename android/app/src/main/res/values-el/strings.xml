@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_title">Συνέχισε να βλέπεις</string>
+    <string name="home_hint">Στείλε βίντεο από το TVmedia στον υπολογιστή</string>
+    <string name="tv_address">Αυτή η TV: %1$s</string>
+    <string name="empty_title">Ακόμα τίποτα εδώ</string>
+    <string name="empty_body">Άνοιξε το TVmedia στον υπολογιστή, διάλεξε αυτή την τηλεόραση και πάτα Play. Τα βίντεο που βλέπεις εμφανίζονται εδώ, για να συνεχίζεις από εκεί που σταμάτησες.</string>
+    <string name="keys_hint">OK για Play. Κράτα πατημένο το OK ή πάτα Μενού για επιλογές.</string>
+    <string name="watched">Το είδες</string>
+    <string name="just_now">Μόλις τώρα</string>
+    <string name="live">Live</string>
+    <string name="option_resume">Συνέχεια από %1$s</string>
+    <string name="option_play">Play</string>
+    <string name="option_start_over">Από την αρχή</string>
+    <string name="option_remove">Αφαίρεση από το ιστορικό</string>
+    <string name="option_clear">Καθαρισμός όλου του ιστορικού</string>
+    <string name="clear_confirm">Να καθαριστεί όλο το ιστορικό;</string>
+    <string name="clear">Καθαρισμός</string>
+    <string name="cancel">Άκυρο</string>
+    <string name="resuming">Συνέχεια από %1$s</string>
+    <string name="retrying">Χάθηκε η σύνδεση. Νέα προσπάθεια (%1$d)…</string>
+    <string name="error_link_expired">Ο server αρνήθηκε το link. Μάλλον έληξε: στείλ\' το ξανά από τον υπολογιστή.</string>
+    <string name="error_network">Το βίντεο δεν είναι προσβάσιμο. Έλεγξε τη σύνδεση της TV στο internet.</string>
+    <string name="error_format">Αυτό το βίντεο δεν παίζει σε αυτή την TV (%1$s). Δοκίμασε το VLC από τις ρυθμίσεις του TVmedia στον υπολογιστή.</string>
+    <string name="receiver_channel">Λήψη βίντεο από τον υπολογιστή</string>
+    <string name="receiver_running">Έτοιμο να παίξει βίντεο από το TVmedia του υπολογιστή</string>
+    <string name="overlay_title">Επίτρεψε στο TVmedia να ανοίγει μόνο του</string>
+    <string name="overlay_body">Για να ξεκινούν τα βίντεο που στέλνεις από τον υπολογιστή ακόμα κι όταν το TVmedia είναι κλειστό, ενεργοποίησε το «Εμφάνιση πάνω από άλλες εφαρμογές» για το TVmedia Player στην επόμενη οθόνη.</string>
+    <string name="overlay_open">Άνοιγμα ρυθμίσεων</string>
+    <string name="overlay_later">Αργότερα</string>
+</resources>

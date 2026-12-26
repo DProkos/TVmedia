@@ -35,6 +35,18 @@
     color: #9db4c0;
     margin-bottom: 8px;
   }
+  .link-host {
+    font-size: 10px;
+    color: #64b5f6;
+    margin-bottom: 2px;
+  }
+  .section-title {
+    font-size: 11px;
+    font-weight: 600;
+    color: #9db4c0;
+    text-transform: uppercase;
+    margin: 4px 0 6px;
+  }
   button {
     width: 100%;
     background: #2196f3;
@@ -64,6 +76,48 @@
   }
   .row button.secondary:hover {
     background: #455a64;
+  }
+  .row button.secondary.grow {
+    flex: 1;
+  }
+  button.big {
+    padding: 11px;
+    font-size: 13px;
+    margin-bottom: 14px;
+  }
+  .cast {
+    border: 1px solid #2c3e4f;
+    border-left: 3px solid #2196f3;
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin: 4px 0 10px;
+    font-size: 12px;
+    line-height: 1.45;
+    color: #c5d3da;
+  }
+  .cast.highlight {
+    background: #1e2b38;
+    border-color: #2196f3;
+  }
+  .cast-title {
+    font-weight: 600;
+    color: #e8eef2;
+    margin-bottom: 4px;
+  }
+  .cast ol {
+    margin: 6px 0;
+    padding-left: 18px;
+  }
+  .cast li {
+    margin-bottom: 2px;
+  }
+  .cast button.mirror {
+    margin: 8px 0 6px;
+    padding: 9px;
+  }
+  .cast-note {
+    color: #8fa3ad;
+    font-size: 11px;
   }
   .manual {
     margin-top: 6px;
@@ -110,10 +164,42 @@
     min-height: 14px;
     color: #9db4c0;
   }
+  .tv-row { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; }
+  .tv-row label { font-weight: 600; white-space: nowrap; }
+  .tv-row select {
+    flex: 1;
+    min-width: 0;
+    padding: 6px 8px;
+    font: inherit;
+    font-size: 12px;
+    color: #e8eef2;
+    background: #1e2b38;
+    border: 1px solid #2c3e4f;
+    border-radius: 6px;
+  }
+  .tv-row select:focus { outline: 2px solid #2196f3; outline-offset: -1px; }
+  .tv-row button { width: auto; flex: none; padding: 6px 10px; background: #37474f; }
+  .tv-row button:hover { background: #455a64; }
+  button.install {
+    background: transparent;
+    border: 1px solid #2c3e4f;
+    color: #9db4c0;
+    font-weight: 500;
+    padding: 6px;
+    margin: -4px 0 12px;
+  }
+  button.install:hover { background: #1e2b38; color: #e8eef2; }
+  button.install:disabled { background: transparent; color: #4a5a66; }
 </style>
 </head>
 <body>
   <h1><img src="icons/icon48.png" alt="" /> TVmedia</h1>
+  <div class="tv-row">
+    <label for="tv-select" id="tv-label"></label>
+    <select id="tv-select" disabled></select>
+    <button id="tv-refresh" class="secondary" type="button">↻</button>
+  </div>
+  <button id="install-player" class="install" type="button" disabled></button>
   <div id="links"></div>
   <div class="manual row">
     <input id="manual-url" type="text" />

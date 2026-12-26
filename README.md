@@ -4,83 +4,105 @@
 
 [![Download TVmedia](https://img.shields.io/badge/Download-TVmedia%20for%20Windows-2196f3?style=for-the-badge&logo=windows)](https://github.com/DProkos/TVmedia/releases/latest/download/TVmedia-Setup.exe)
 
-**[⬇ Download the latest version (TVmedia-Setup.exe)](https://github.com/DProkos/TVmedia/releases/latest/download/TVmedia-Setup.exe)** · [All releases](https://github.com/DProkos/TVmedia/releases)
+**[⬇ Download the latest version (TVmedia-Setup.exe)](https://github.com/DProkos/TVmedia/releases/latest/download/TVmedia-Setup.exe)** · [TVmedia Player for the TV (APK)](https://github.com/DProkos/TVmedia/releases/latest/download/TVmediaPlayer.apk) · [All releases](https://github.com/DProkos/TVmedia/releases)
 
-Send a video link (m3u8 / mp4) from your computer to **VLC on your Android TV** with one click, over ADB.
+Send videos from your computer to your **Android TV** with one click: video links (m3u8 / mp4), files from your PC, or a whole browser tab.
 
-It comes with a Chrome/Edge extension. The extension automatically finds the videos on the page you're watching and sends them to the TV, so you don't have to dig through DevTools.
+- **TVmedia** (Windows) sends the video and shows what every TV in the house is playing right now.
+- **TVmedia Player** (Android TV) is a small player (about 1 MB) that plays it. It keeps a history and resumes where you stopped.
+- A **Chrome/Edge extension** finds the videos on the page you're watching and sends them to the TV you choose.
 
-The app, the extension and the installer are available in **English and Greek**.
+The app, the TV player, the extension and the installer are available in **English and Greek**.
 
-## How it works
+## What it does
 
-1. Finds the Android TVs on your local network automatically (via mDNS).
-2. Connects to the TV with ADB over Wi-Fi/Ethernet.
-3. If VLC is missing on the TV, downloads it from the official `get.videolan.org` and installs it.
-4. Opens the link in the TV's VLC, just as if you had done it with the remote.
-
-adb is bundled with the app, so you don't need to install anything else on your computer.
+- **Play on TV**: video links, local files (drag & drop, or right-click → *Play to TV (TVmedia)*), or links from the extension.
+- **Your TVs at a glance**: each TV is drawn as a small screen with what it's playing, the progress, and pause/stop buttons.
+- **Tab casting**: when a site has no direct link, the extension captures the tab (picture and sound) and shows it on the TV with a delay of a couple of seconds.
+- **Works without ADB**: once TVmedia Player is on the TV, the app sends straight to it over your network.
+- **Wakes the TV** from standby (over ADB, and with Wake-on-LAN where the TV supports it).
+- Lives in the **system tray**, can start with Windows, and can play to a default TV or ask every time.
 
 ## Requirements
 
 - Windows 10/11
 - Android TV / Google TV on the **same network** as your computer
-- **Network debugging** enabled on the TV (see below)
+- Chrome or Edge 116+ for the extension
 
 ## Installation
 
-1. Download **[TVmedia-Setup.exe](https://github.com/DProkos/TVmedia/releases/latest/download/TVmedia-Setup.exe)** (latest version).
-2. Run it. It doesn't need admin rights, because it installs to `%LOCALAPPDATA%\Programs\TVmedia`.
-3. On the last page, leave **"Install the Chrome extension"** checked and follow the 3 steps shown.
+1. Download **[TVmedia-Setup.exe](https://github.com/DProkos/TVmedia/releases/latest/download/TVmedia-Setup.exe)** and run it. It doesn't need admin rights, because it installs to `%LOCALAPPDATA%\Programs\TVmedia`.
+2. On the last page, leave **"Install the Chrome extension"** checked and follow the 3 steps shown.
+3. Put **TVmedia Player** on the TV, in one of two ways:
+   - **With ADB (easiest):** turn on debugging on the TV (see below) and press Play in TVmedia. The app installs the player by itself and keeps it up to date.
+   - **Without ADB:** copy [TVmediaPlayer.apk](https://github.com/DProkos/TVmedia/releases/latest/download/TVmediaPlayer.apk) to a USB stick (or use an app like *Downloader*) and install it on the TV. Open it once and allow **"Display over other apps"** when it asks, so it can open by itself when you send a video.
 
 To uninstall, use Windows **Settings → Apps** or the Start menu.
 
-## TV setup (once)
+### Turning on ADB on the TV (optional, recommended)
+
+ADB isn't required, but with it these work more reliably: waking the TV from standby, automatic player updates, and opening the player when it's closed.
 
 1. **Settings → Device Preferences → About**. Press **Build** 7 times until you see "You are now a developer".
 2. **Settings → Device Preferences → Developer options**. Turn on **USB debugging** and, if available, **Network debugging** or **Wireless debugging**.
-3. The first time you press Play, the TV will ask **"Allow USB debugging?"**. Check "Always allow from this computer" and press **OK**.
+3. The first time you press Play, the TV asks **"Allow USB debugging?"**. Check "Always allow from this computer" and press **OK**.
+
+In the app, a TV that works without ADB shows **"No ADB ⓘ"**; click it for details.
 
 ## Usage
 
-1. Open **TVmedia**. Your TV shows up in the list automatically.
-2. Add the video link: type it, press **📋 Paste**, or send it from the extension.
-3. Press **▶ Play on VLC** or Enter. **⏹ Stop** stops VLC on the TV.
+1. Open **TVmedia**. Your TVs appear as small screens. Click one to choose where to play.
+2. Add a video: paste a link, press **📂 File...**, or drag a file or link into the window.
+3. Press **▶ Play on "…"** (or Enter). The TV's screen in the app shows what's playing; use **‖** / **▶** to pause or resume and **■** to stop.
 
-The app remembers your last TV. If the TV's IP changes (e.g. after a restart), the app finds it again automatically.
+**Language:** the app starts in your Windows language. Switch it from the **Language / Γλώσσα** menu. The extension and the TV player follow the browser's and the TV's language.
 
-**Language:** the app starts in your Windows language. You can switch it from the **Language / Γλώσσα** menu; the change applies right away, without a restart. The extension follows your browser's language.
+**Settings:** default TV or ask every time, start with Windows, keep running in the tray when closed, right-click *Play to TV (TVmedia)* for video files, and the TV player (TVmedia Player or VLC).
 
 ### Browser extension
 
-1. In the app, press **🧩 Install in Chrome** (or Edge).
+1. In the app, press **Chrome extension** (or Edge) at the bottom of the window.
 2. On the extensions page, turn on **Developer mode**, click **Load unpacked** and select the `extension` folder.
-3. Start playing a video on the page and click the TVmedia icon. The number on the icon shows how many videos were found.
-4. **▶ Play on TV** plays it; **📋 Copy** copies the link.
+3. Open the page with the video and click the TVmedia icon:
+   - choose the TV from the **TV:** list at the top;
+   - **▶ Play on TV** sends a link found on the page;
+   - **▶ Find the video and send it to the TV** starts the page's player and picks up its link;
+   - **📺 Cast the tab to the TV** shows the whole tab on the TV when there's no usable link.
 
-TVmedia must be running for the extension to work. The extension only talks to `127.0.0.1:8765`, and the app only accepts requests from the extension, not from websites.
+TVmedia must be running for the extension to work. The extension only talks to `127.0.0.1:8765`, and the app rejects requests coming from websites.
+
+### TVmedia Player on the TV
+
+- The home screen lists recent videos. **OK** plays, **long-press OK** or **Menu** gives *Continue from…*, *Start over* and *Remove*.
+- While playing: **◀** back 10 s, **▶** forward 30 s, **OK** pause, **Back** shows or hides the controls.
 
 ## Troubleshooting
 
 | Problem | Fix |
 |---|---|
-| "The TV is not responding on the network" | The TV is in standby or its IP changed. Turn it on and press **🔄 Refresh**. |
-| Ping works but it won't connect | The TV's ADB service is stuck. Turn USB/Network debugging off and on again, or unplug the TV for 10 seconds. |
+| A TV shows "Off or not on the network" | Turn it on. If its IP changed, press **↻ Find TVs**. |
+| "ADB is not enabled" | The TV doesn't have TVmedia Player and ADB is off. Turn on ADB or install the APK (see *Installation*). |
+| The video doesn't open by itself on the TV | Open TVmedia Player on the TV once and allow **"Display over other apps"**, or turn on ADB so the app can allow it for you. |
 | "Approval needed on the TV" | Look at the TV screen and press **OK** on "Allow USB debugging". |
-| The extension shows no videos | Play the video on the page and reopen the extension. If you see a yellow warning, click ↻ on TVmedia in the extensions page. |
-| "TVmedia not found" (in the extension) | Open TVmedia. |
-| VLC opens but doesn't play | Some links expire or only work inside the page (headers/cookies). Try another link from the list, usually the `.m3u8`. |
+| The extension shows no TV | Make sure TVmedia is running, then press **↻** next to the list. |
+| The extension shows no videos | Play the video on the page and reopen the extension, or use **Cast the tab to the TV**. If you see a yellow warning, click ↻ on TVmedia in the extensions page. |
+| A link plays on the PC but not on the TV | Some links expire or only work inside the page. Try another link (usually the `.m3u8`) or cast the tab. |
+| The TV can't play a file from the PC | Allow TVmedia on **Private networks** in Windows Firewall. |
 
-Every step and error message is shown in the app's **Details** box.
+Every step and error message is shown in the app under **Details ▾**, and written to `%APPDATA%\TVmedia\tvmedia.log`.
 
 ## For developers
 
 ### Structure
 
 ```
-app.py              The app (Tkinter)
+app.py              The app (Tkinter): sending, ADB, TV status, settings, tray
+ui_widgets.py       The main window's widgets (dark theme, TV screens)
+media_server.py     Serves local files, a proxy for links that need headers, and the live tab stream
+winintegration.py   Start with Windows and the right-click menu
 i18n.py             App texts (Greek / English)
 extension/          Chrome/Edge extension (Manifest V3, texts in _locales/)
+android/            TVmedia Player for Android TV (Kotlin, Media3/ExoPlayer)
 platform-tools/     Bundled adb (adb.exe + AdbWinApi.dll + AdbWinUsbApi.dll)
 logo.ico, logo.png  Icons
 make_icon.py        Icon generator
@@ -94,15 +116,28 @@ pip install -r requirements.txt
 python app.py
 ```
 
+### Build TVmedia Player (APK)
+
+Needs Android Studio (for the JDK and the Android SDK). Release signing reads `android/keystore.properties`, which is not in git; without it the APK is signed with the debug key.
+
+```
+cd android
+set JAVA_HOME=C:\Program Files\Android\Android Studio\jbr
+gradlew.bat assembleRelease
+copy app\build\outputs\apk\release\app-release.apk ..\apk\TVmediaPlayer.apk
+```
+
+When you change the player, raise `versionCode` in `android/app/build.gradle.kts` and `PLAYER_VERSION_CODE` in `app.py` together, so the app updates the TVs.
+
 ### Build the exe
 
-With PyInstaller (`pip install pyinstaller`):
+With PyInstaller (`pip install pyinstaller`), after building the APK:
 
 ```
-python -m PyInstaller --noconfirm --onefile --windowed --name TVmedia --icon "%CD%\logo.ico" --add-data "%CD%\platform-tools;platform-tools" --collect-submodules zeroconf --distpath build\pyi-dist --workpath build\pyi-work --specpath build app.py
+python -m PyInstaller --noconfirm --onefile --windowed --name TVmedia --icon "%CD%\logo.ico" --add-data "%CD%\platform-tools;platform-tools" --add-data "%CD%\apk;apk" --collect-submodules zeroconf --collect-all tkinterdnd2 --collect-data certifi --hidden-import pystray._win32 --distpath build\pyi-dist --workpath build\pyi-work --specpath build app.py
 ```
 
-The exe is written to `build\pyi-dist\TVmedia.exe`. It loads the icons and the extension from the folder it's in. adb is embedded in the exe and copied to `%LOCALAPPDATA%\TVmedia\platform-tools` on first run.
+The exe is written to `build\pyi-dist\TVmedia.exe`. It loads the icons and the extension from the folder it's in. adb and TVmedia Player are embedded in the exe; adb is copied to `%LOCALAPPDATA%\TVmedia\platform-tools` on first run.
 
 ### Build the installer
 
@@ -112,14 +147,14 @@ With [NSIS 3](https://nsis.sourceforge.io/), after building the exe:
 "C:\Program Files (x86)\NSIS\makensis.exe" installer.nsi
 ```
 
-The installer is written to `build\TVmedia-Setup.exe`. Keep this name when attaching it to a release, so the download link above always points to the latest version.
+The installer is written to `build\TVmedia-Setup.exe`. Keep the names `TVmedia-Setup.exe` and `TVmediaPlayer.apk` when attaching them to a release, so the download links above always point to the latest version.
 
-For a new release, update `APP_VERSION` in both `app.py` and `installer.nsi`. The extension has its own version. If you change it, update it in both places: `extension/manifest.json` and `EXPECTED_VERSION` in `extension/popup.js`.
+For a new release, update `APP_VERSION` in both `app.py` and `installer.nsi`. The extension has its own version: update it in `extension/manifest.json` and `EXPECTED_VERSION` in `extension/popup.js`.
 
-Settings (e.g. last TV, language) are stored in `%APPDATA%\TVmedia\config.json`.
+Settings (e.g. TVs, language) are stored in `%APPDATA%\TVmedia\config.json`.
 
 ## Licenses
 
-`adb` is part of Google's Android SDK Platform-Tools; its licenses are in `platform-tools/NOTICE.txt`. VLC for Android is downloaded from VideoLAN's official site.
+`adb` is part of Google's Android SDK Platform-Tools; its licenses are in `platform-tools/NOTICE.txt`. TVmedia Player uses [AndroidX Media3](https://github.com/androidx/media) (Apache 2.0). VLC for Android, if you choose it, is downloaded from VideoLAN's official site.
 
 Author: Dionysis Prokos

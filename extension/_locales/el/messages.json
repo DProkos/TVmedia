@@ -1,20 +1,134 @@
 {
-  "extName": { "message": "TVmedia - Play στην Android TV" },
-  "extDescription": { "message": "Εντοπίζει video links (m3u8/mp4) στη σελίδα και τα στέλνει στο TVmedia για αναπαραγωγή στην Android TV." },
-  "sending": { "message": "Αποστολή στο TVmedia..." },
-  "sent": { "message": "✓ Στάλθηκε! Δες το TVmedia στον υπολογιστή σου." },
-  "busy": { "message": "Το TVmedia στέλνει ήδη ένα βίντεο — περίμενε λίγο και ξαναπάτα." },
-  "appError": { "message": "Το TVmedia απάντησε με σφάλμα (μη έγκυρο link;)." },
-  "appNotFound": { "message": "Δεν βρέθηκε το TVmedia. Άνοιξέ το πρώτα στον υπολογιστή σου." },
-  "copyFailed": { "message": "Δεν έγινε αντιγραφή." },
-  "emptyLine1": { "message": "Δεν βρέθηκαν video links σε αυτή τη σελίδα." },
-  "emptyLine2": { "message": "Πάτα Play στο βίντεο και ξανάνοιξε την επέκταση, ή επικόλλησε link από κάτω." },
-  "playOnTv": { "message": "▶ Play στην TV" },
-  "copy": { "message": "📋 Αντιγραφή" },
-  "copyTitle": { "message": "Αντιγραφή του link" },
-  "badUrl": { "message": "Βάλε ένα link που ξεκινά με http:// ή https://" },
-  "placeholder": { "message": "Επικόλλησε link βίντεο (Ctrl+V)..." },
-  "play": { "message": "▶ Play" },
-  "outdated": { "message": "Η επέκταση δεν έχει ενημερωθεί πλήρως. Πάτα ↻ στο TVmedia στη σελίδα επεκτάσεων." },
-  "openExtensions": { "message": "Άνοιγμα σελίδας επεκτάσεων" }
+  "extName": {
+    "message": "TVmedia - Play στην Android TV"
+  },
+  "extDescription": {
+    "message": "Εντοπίζει video links (m3u8/mp4) στη σελίδα και τα στέλνει στο TVmedia για αναπαραγωγή στην Android TV."
+  },
+  "sending": {
+    "message": "Αποστολή στο TVmedia..."
+  },
+  "sent": {
+    "message": "✓ Στάλθηκε! Δες το TVmedia στον υπολογιστή σου."
+  },
+  "busy": {
+    "message": "Το TVmedia στέλνει ήδη ένα βίντεο — περίμενε λίγο και ξαναπάτα."
+  },
+  "appError": {
+    "message": "Το TVmedia απάντησε με σφάλμα (μη έγκυρο link;)."
+  },
+  "appNotFound": {
+    "message": "Δεν βρέθηκε το TVmedia. Άνοιξέ το πρώτα στον υπολογιστή σου."
+  },
+  "copyFailed": {
+    "message": "Δεν έγινε αντιγραφή."
+  },
+  "emptyLine1": {
+    "message": "Δεν βρέθηκαν video links σε αυτή τη σελίδα."
+  },
+  "emptyLine2": {
+    "message": "Πάτα Play στο βίντεο και ξανάνοιξε την επέκταση, ή επικόλλησε link από κάτω."
+  },
+  "playOnTv": {
+    "message": "▶ Play στην TV"
+  },
+  "copy": {
+    "message": "📋 Αντιγραφή"
+  },
+  "copyTitle": {
+    "message": "Αντιγραφή του link"
+  },
+  "badUrl": {
+    "message": "Βάλε ένα link που ξεκινά με http:// ή https://"
+  },
+  "placeholder": {
+    "message": "Επικόλλησε link βίντεο (Ctrl+V)..."
+  },
+  "play": {
+    "message": "▶ Play"
+  },
+  "outdated": {
+    "message": "Η επέκταση δεν έχει ενημερωθεί πλήρως. Πάτα ↻ στο TVmedia στη σελίδα επεκτάσεων."
+  },
+  "openExtensions": {
+    "message": "Άνοιγμα σελίδας επεκτάσεων"
+  },
+  "emptyPlayerHint": {
+    "message": "Βρέθηκε player στη σελίδα. Πάτα το κουμπί για να το στείλεις στην TV."
+  },
+  "castTitle": {
+    "message": "Δεν βρίσκεται link; Μετάδωσε την καρτέλα"
+  },
+  "castBody": {
+    "message": "Η καρτέλα (εικόνα και ήχος) εμφανίζεται στον TVmedia Player της TV, με όποιον player κι αν έχει το site. Βάλε το βίντεο σε πλήρη οθόνη."
+  },
+  "castNote": {
+    "message": "Ο υπολογιστής και η καρτέλα μένουν ανοιχτά όσο βλέπεις. Ο ήχος παίζει μόνο στην TV."
+  },
+  "findAndPlay": {
+    "message": "▶ Βρες το βίντεο και στείλ' το στην TV"
+  },
+  "searching": {
+    "message": "Ξεκινάω τον player και ψάχνω το link του βίντεο..."
+  },
+  "notFound": {
+    "message": "Δεν βρέθηκε link. Δοκίμασε τη μετάδοση καρτέλας (από κάτω) ή πάτα εσύ Play στο βίντεο και ξανάνοιξε την επέκταση."
+  },
+  "playersTitle": {
+    "message": "Players στη σελίδα"
+  },
+  "openPlayer": {
+    "message": "↗ Άνοιγμα player"
+  },
+  "openPlayerTitle": {
+    "message": "Ανοίγει τον player σε νέα καρτέλα — πάτα Play εκεί και ξανάνοιξε την επέκταση"
+  },
+  "castTitleVideos": {
+    "message": "Δεν παίζει το link; Μετάδωσε την καρτέλα"
+  },
+  "mirrorStart": {
+    "message": "📺 Μετάδοση καρτέλας στην TV"
+  },
+  "mirrorStop": {
+    "message": "⏹ Σταμάτημα μετάδοσης"
+  },
+  "mirrorStarting": {
+    "message": "Ξεκινάει η μετάδοση..."
+  },
+  "mirrorStarted": {
+    "message": "📺 Η καρτέλα μεταδίδεται — σε λίγα δευτερόλεπτα θα φανεί στην TV."
+  },
+  "mirrorStopped": {
+    "message": "Η μετάδοση σταμάτησε."
+  },
+  "mirrorFailed": {
+    "message": "Η μετάδοση δεν ξεκίνησε"
+  },
+  "tvLabel": {
+    "message": "TV:"
+  },
+  "tvRefresh": {
+    "message": "Ψάξε ξανά για τηλεοράσεις"
+  },
+  "tvSearching": {
+    "message": "Αναζήτηση τηλεοράσεων..."
+  },
+  "tvLoading": {
+    "message": "Φόρτωση..."
+  },
+  "tvAppMissing": {
+    "message": "Το TVmedia δεν τρέχει στον υπολογιστή"
+  },
+  "installPlayer": {
+    "message": "📥 Εγκατάσταση TVmedia Player σε αυτή την TV"
+  },
+  "installPlayerTitle": {
+    "message": "Βάζει (ή ενημερώνει) τον TVmedia Player στην επιλεγμένη TV μέσω ADB"
+  },
+  "installStarted": {
+    "message": "Η εγκατάσταση ξεκίνησε — δες την πρόοδο στο TVmedia του υπολογιστή."
+  },
+  "tvNone": {
+    "message": "Δεν βρέθηκε TV — πάτα ↻"
+  }
 }
