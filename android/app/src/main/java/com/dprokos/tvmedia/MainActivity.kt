@@ -21,6 +21,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import android.text.format.Formatter
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.offline.Download
@@ -72,6 +73,7 @@ class MainActivity : Activity() {
     private lateinit var librarySection: View
     private lateinit var libraryEmpty: View
     private lateinit var libraryTab: LibraryTab
+    private lateinit var searchButton: TextView
     private lateinit var channelsSection: View
     private lateinit var channelsEmpty: View
     private lateinit var categoriesView: LinearLayout
@@ -110,6 +112,16 @@ class MainActivity : Activity() {
         librarySection = findViewById(R.id.library_section)
         libraryEmpty = findViewById(R.id.library_empty)
         libraryTab = LibraryTab(this, librarySection)
+        searchButton = findViewById(R.id.search_button)
+        searchButton.setOnClickListener { showSearch() }
+        if (!Device.isTouch(this)) {
+            // TV: αφίσες ↑ καρτέλα «Video club» ↑ Αναζήτηση (και ↓ πίσω), χωρίς άλλαγμα καρτέλας στη διαδρομή.
+            libraryTab.onUpFromTop = { tabLibrary.requestFocus() }
+            tabLibrary.nextFocusUpId = R.id.search_button
+            searchButton.nextFocusDownId = R.id.tab_library
+            searchButton.nextFocusLeftId = R.id.search_button
+            searchButton.nextFocusRightId = R.id.search_button
+        }
         channelsSection = findViewById(R.id.channels_section)
         channelsEmpty = findViewById(R.id.channels_empty)
         categoriesView = findViewById(R.id.categories)
@@ -206,10 +218,87 @@ class MainActivity : Activity() {
         channelsSection.visibility = if (channels && hasChannels) View.VISIBLE else View.GONE
         channelsEmpty.visibility = if (channels && !hasChannels) View.VISIBLE else View.GONE
         librarySection.visibility = if (library && !libraryTab.isEmpty) View.VISIBLE else View.GONE
+        searchButton.visibility = librarySection.visibility
+        updateSearchButton()
         libraryEmpty.visibility = if (library && libraryTab.isEmpty) View.VISIBLE else View.GONE
         val downloads = tab == TAB_DOWNLOADS
         downloadsSection.visibility = if (downloads && downloadsCount > 0) View.VISIBLE else View.GONE
         downloadsEmpty.visibility = if (downloads && downloadsCount == 0) View.VISIBLE else View.GONE
+    }
+
+    // ---------- Αναζήτηση στο video club ----------
+
+    private fun updateSearchButton() {
+        val searching = libraryTab.isSearching
+        searchButton.isSelected = searching
+        // TV: το κουμπί δείχνει τι ψάχνεις· στο κινητό είναι μόνο εικονίδιο.
+        if (!Device.isTouch(this) || resources.configuration.orientation != android.content.res.Configuration.ORIENTATION_PORTRAIT) {
+            searchButton.text = if (searching) libraryTab.query else getString(R.string.library_search)
+        } else if (Build.VERSION.SDK_INT >= 23) {
+            // Κινητό όρθιο: μπλε εικονίδιο όσο ισχύει μια αναζήτηση.
+            searchButton.compoundDrawableTintList = android.content.res.ColorStateList.valueOf(
+                getColor(if (searching) R.color.accent else R.color.text_muted))
+        }
+    }
+
+    private fun showSearch() {
+        if (libraryTab.isEmpty) return
+        if (tab != TAB_LIBRARY) showTab(TAB_LIBRARY)
+        val density = resources.displayMetrics.density
+        val field = android.widget.EditText(this).apply {
+            setSingleLine()
+            hint = getString(R.string.library_search_hint)
+            setText(libraryTab.query)
+            setSelection(text.length)
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+        }
+        val box = android.widget.FrameLayout(this).apply {
+            val pad = (20 * density).toInt()
+            setPadding(pad, (8 * density).toInt(), pad, 0)
+            addView(field)
+        }
+        val builder = AlertDialog.Builder(this, R.style.Theme_TVmedia_Dialog)
+            .setTitle(R.string.library_search)
+            .setView(box)
+            .setPositiveButton(R.string.library_search, null)
+            .setNegativeButton(android.R.string.cancel, null)
+        if (libraryTab.isSearching) builder.setNeutralButton(R.string.library_search_clear) { _, _ -> applySearch("") }
+        val dialog = builder.create()
+        fun submit() {
+            val text = field.text.toString().trim()
+            if (text.isNotEmpty() && !applySearch(text)) {
+                Toast.makeText(this, getString(R.string.library_search_none, text), Toast.LENGTH_SHORT).show()
+                return
+            }
+            dialog.dismiss()
+            if (text.isEmpty()) applySearch("")
+        }
+        field.setOnEditorActionListener { _, _, _ -> submit(); true }
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { submit() }
+            field.requestFocus()
+        }
+        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        dialog.show()
+    }
+
+    private fun applySearch(text: String): Boolean {
+        if (!libraryTab.search(text)) return false
+        updateSearchButton()
+        libraryTab.focus()
+        return true
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        // Πίσω με ενεργή αναζήτηση: ξανά όλο το video club (όχι έξοδος).
+        if (tab == TAB_LIBRARY && libraryTab.isSearching) {
+            applySearch("")
+            return
+        }
+        @Suppress("DEPRECATION")
+        super.onBackPressed()
     }
 
     // ---------- Υπολογιστής (κινητό/tablet) ----------
@@ -592,6 +681,10 @@ class MainActivity : Activity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_SEARCH && !libraryTab.isEmpty) {
+            showSearch()
+            return true
+        }
         if (keyCode == KeyEvent.KEYCODE_MENU) {
             (currentFocus?.tag as? HistoryEntry)?.let {
                 showOptions(it)

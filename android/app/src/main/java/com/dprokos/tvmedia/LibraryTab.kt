@@ -13,6 +13,7 @@ import android.widget.ImageView
 import android.widget.TextView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import java.text.Normalizer
 import java.util.Locale
 
 /**
@@ -57,12 +58,90 @@ class LibraryTab(private val activity: Activity, root: View) {
 
     val isEmpty get() = LibraryStore.get(activity).items.isEmpty()
 
+    /** Πάνω από την πρώτη σειρά: η καρτέλα του video club (όχι όποια καρτέλα είναι από πάνω). */
+    var onUpFromTop: (() -> Unit)? = null
+
+    /** Η αναζήτηση που ισχύει τώρα («» = όλο το video club). */
+    var query: String = ""
+        private set
+
+    val isSearching get() = query.isNotBlank()
+
+    /** Ψάχνει σε τίτλους ταινιών, σειρών και επεισοδίων. false αν δεν βρέθηκε τίποτα (μένει ό,τι ήταν). */
+    fun search(text: String): Boolean {
+        val q = text.trim()
+        if (q.isNotEmpty() && searchRows(LibraryStore.get(activity), q).isEmpty()) return false
+        query = q
+        focusRow = 0
+        focusColumn = 0
+        render()
+        rows.scrollToPosition(0)
+        return true
+    }
+
+    private fun searchRows(catalog: LibraryCatalog, q: String): List<Row> {
+        val words = normalize(q).split(' ').filter { it.isNotBlank() }
+        val latin = words.map { greeklish(it) }
+        fun matches(vararg texts: String): Boolean {
+            val hay = normalize(texts.joinToString(" "))
+            if (words.all { hay.contains(it) }) return true
+            // Το πληκτρολόγιο της TV είναι συχνά μόνο αγγλικό: το «alfa» βρίσκει το «Άλφα».
+            val hayLatin = greeklish(hay)
+            return latin.all { hayLatin.contains(it) }
+        }
+        val movies = catalog.movies.filter { matches(it.title, it.year.takeIf { y -> y > 0 }?.toString() ?: "") }
+            .map { Poster.Movie(it) }
+        val shows = catalog.series.filter { matches(it.title) }.map { Poster.Show(it) }
+        // Επεισόδια μόνο όταν ταιριάζει ο τίτλος τους (όχι όλα τα επεισόδια μιας σειράς που βρέθηκε).
+        val episodes = catalog.series.filter { !matches(it.title) }.flatMap { it.episodes }
+            .filter { matches(it.series, it.episodeTitle, it.code) }.map { Poster.Episode(it) }
+        val list = mutableListOf<Row>()
+        val head = activity.getString(R.string.library_search_results, q)
+        if (movies.isNotEmpty()) list += Row("$head · " + activity.getString(R.string.library_movies), movies)
+        if (shows.isNotEmpty()) list += Row("$head · " + activity.getString(R.string.library_series), shows)
+        if (episodes.isNotEmpty()) list += Row("$head · " + activity.getString(R.string.library_episodes_row), episodes)
+        return list
+    }
+
+    /** Ελληνικά και greeklish στην ίδια μορφή (θ/th, ξ/ks/x, η/i, ω/o, β/v/b, ου/ou …). */
+    private fun greeklish(text: String): String {
+        val out = StringBuilder()
+        for (c in text) out.append(GREEK[c] ?: c.toString())
+        return out.toString()
+            .replace("th", "8").replace("ks", "3").replace("ps", "4").replace("ch", "x")
+            .replace("ou", "oi").replace('b', 'v').replace('y', 'i').replace('w', 'o')
+            .replace('u', 'i').replace('h', 'i').replace('j', 'g').replace('c', 'k')
+    }
+
+    /** Πεζά, χωρίς τόνους: το «αλφα» βρίσκει το «Άλφα». */
+    private fun normalize(text: String): String =
+        Normalizer.normalize(text.lowercase(Locale.ROOT), Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "")
+            .replace('ς', 'σ')
+            .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+
     fun render() {
         val catalog = LibraryStore.get(activity)
         val history = store.all()
         downloaded = if (Device.isTouch(activity)) Downloads.all(activity).filter { it.isDone }.map { it.id }.toSet()
             else emptySet()
         progress = history.associate { it.url to (if (it.isFinished) 1f else it.progress) }
+        // Νέα λίστα: ακυρώνεται αλλαγή του φόντου που περίμενε από την προηγούμενη.
+        heroTitle.removeCallbacks(heroTask)
+        pendingHero = null
+        if (isSearching) {
+            val found = searchRows(catalog, query)
+            if (found.isNotEmpty()) {
+                rowsAdapter.submit(found)
+                if (focusRow >= found.size) {
+                    focusRow = 0
+                    focusColumn = 0
+                }
+                (found.getOrNull(focusRow) ?: found.first()).posters.getOrNull(focusColumn)?.let { showHero(it) }
+                return
+            }
+            query = "" // π.χ. σβήστηκε από τον υπολογιστή: πίσω σε όλο το video club
+        }
         val list = mutableListOf<Row>()
         // Συνέχισε: ό,τι της βιβλιοθήκης έμεινε στη μέση, πιο πρόσφατα πρώτα.
         val resume = history.filter { it.resumePositionMs() > 0 }.mapNotNull { entry ->
@@ -259,6 +338,11 @@ class LibraryTab(private val activity: Activity, root: View) {
             private val ring: View = view.findViewById(R.id.poster_ring)
             private val offline: View = view.findViewById(R.id.poster_offline)
 
+            // Οι κάρτες ανακυκλώνονται ανάμεσα στις σειρές (κοινό pool): διαβάζουν πάντα
+            // τη σειρά όπου βρίσκονται τώρα, όχι εκείνη που τις έφτιαξε.
+            private val owner get() = bindingAdapter as? PostersAdapter
+            private fun current() = owner?.items?.getOrNull(bindingAdapterPosition)
+
             init {
                 view.outlineProvider = object : ViewOutlineProvider() {
                     override fun getOutline(v: View, outline: Outline) =
@@ -271,29 +355,40 @@ class LibraryTab(private val activity: Activity, root: View) {
                     v.animate().scaleX(scale).scaleY(scale).setDuration(120).start()
                     v.elevation = if (hasFocus) 8f else 0f
                     if (hasFocus) {
-                        focusRow = rowIndex
+                        val row = owner?.rowIndex ?: return@setOnFocusChangeListener
+                        focusRow = row
                         focusColumn = bindingAdapterPosition
                         // Η σειρά με την εστίαση ανεβαίνει ολόκληρη στην κορυφή της λίστας.
-                        rows.findViewHolderForAdapterPosition(rowIndex)?.itemView?.let { row ->
-                            if (row.top != 0) rows.smoothScrollBy(0, row.top)
+                        rows.findViewHolderForAdapterPosition(row)?.itemView?.let { rowView ->
+                            if (rowView.top != 0) rows.smoothScrollBy(0, rowView.top)
                         }
                         // Λίγο μετά, για να μην αλλάζει το φόντο σε κάθε αφίσα που περνάς γρήγορα.
-                        pendingHero = items.getOrNull(bindingAdapterPosition)
+                        pendingHero = current()
                         heroTitle.removeCallbacks(heroTask)
                         heroTitle.postDelayed(heroTask, 180)
                     }
                 }
-                view.setOnClickListener { items.getOrNull(bindingAdapterPosition)?.let { open(it) } }
+                view.setOnClickListener { current()?.let { open(it) } }
                 view.setOnLongClickListener {
-                    items.getOrNull(bindingAdapterPosition)?.let { options(it) }
+                    current()?.let { options(it) }
                     true
                 }
                 view.setOnKeyListener { _, keyCode, event ->
-                    if (keyCode == KeyEvent.KEYCODE_MENU && event.action == KeyEvent.ACTION_DOWN) {
-                        items.getOrNull(bindingAdapterPosition)?.let { options(it) }
-                        true
-                    } else {
-                        false
+                    if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+                    when (keyCode) {
+                        KeyEvent.KEYCODE_MENU -> {
+                            current()?.let { options(it) }
+                            true
+                        }
+                        // Δεξιά από την τελευταία αφίσα: μένει εκεί (πριν πήγαινε σε άλλη καρτέλα).
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> bindingAdapterPosition == (owner?.itemCount ?: 0) - 1
+                        KeyEvent.KEYCODE_DPAD_UP -> if (owner?.rowIndex == 0 && onUpFromTop != null) {
+                            onUpFromTop?.invoke()
+                            true
+                        } else {
+                            false
+                        }
+                        else -> false
                     }
                 }
             }
@@ -327,5 +422,10 @@ class LibraryTab(private val activity: Activity, root: View) {
     companion object {
         private var focusRow = 0
         private var focusColumn = 0
+        private val GREEK = mapOf(
+            'α' to "a", 'β' to "v", 'γ' to "g", 'δ' to "d", 'ε' to "e", 'ζ' to "z", 'η' to "i", 'θ' to "8",
+            'ι' to "i", 'κ' to "k", 'λ' to "l", 'μ' to "m", 'ν' to "n", 'ξ' to "3", 'ο' to "o", 'π' to "p",
+            'ρ' to "r", 'σ' to "s", 'τ' to "t", 'υ' to "i", 'φ' to "f", 'χ' to "x", 'ψ' to "4", 'ω' to "o",
+        )
     }
 }

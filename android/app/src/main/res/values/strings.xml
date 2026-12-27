@@ -47,6 +47,12 @@
     <string name="channel_typing">Channel %1$s</string>
     <string name="channel_missing">There\'s no channel %1$d</string>
     <string name="tab_library">Video club</string>
+    <string name="library_search">Search</string>
+    <string name="library_search_hint">Movie, series or episode</string>
+    <string name="library_search_clear">Show all</string>
+    <string name="library_search_none">Nothing found for “%1$s”</string>
+    <string name="library_search_results">Results for “%1$s”</string>
+    <string name="library_episodes_row">Episodes</string>
     <string name="library_recent">Recently added</string>
     <string name="library_movies">Movies</string>
     <string name="library_series">Series</string>
