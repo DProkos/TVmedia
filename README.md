@@ -96,6 +96,12 @@ Install the same `TVmediaPlayer.apk` on the phone or tablet (allow installing fr
 - While playing, the **←** at the top left goes back.
 - **Updates**: when TVmedia on your PC has a newer player, the phone or tablet asks *Update?* and installs it from the PC; your history, settings and downloads stay. On Android 12 or newer, after the first time it updates by itself when you close the app. TVs are updated by the PC over ADB when nothing is playing.
 
+### In the car (Android Auto)
+
+On a phone with Android Auto, TVmedia Player shows up in the car as an audio app: **Channels** (by category), **Continue**, **Movies**, **Series** and **Downloads**, with the steering-wheel buttons and voice commands. It plays only the sound (Android Auto doesn't allow video from apps like this) using the smallest stream, so it uses little data; downloaded movies play without internet, and the position carries over to the phone and the TV.
+
+Android Auto hides apps that don't come from Google Play, so turn this on once: Android Auto settings → tap **Version** 10 times → ⋮ → **Developer settings** → **Unknown sources**. Then reconnect the phone to the car.
+
 ## Troubleshooting
 
 | Problem | Fix |

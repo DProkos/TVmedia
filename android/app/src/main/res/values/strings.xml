@@ -130,4 +130,5 @@
     <string name="update_later">Later</string>
     <string name="update_permission">Allow TVmedia Player to install updates, then go back.</string>
     <string name="update_failed">The update didn\'t install: %1$s</string>
+    <string name="auto_continue">Continue</string>
 </resources>

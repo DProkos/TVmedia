@@ -129,4 +129,5 @@
     <string name="update_later">Αργότερα</string>
     <string name="update_permission">Επίτρεψε στο TVmedia Player να εγκαθιστά ενημερώσεις και γύρνα πίσω.</string>
     <string name="update_failed">Η ενημέρωση δεν έγινε: %1$s</string>
+    <string name="auto_continue">Συνέχισε</string>
 </resources>
