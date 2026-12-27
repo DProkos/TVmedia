@@ -36,4 +36,13 @@
 ◀ ▶ νωρίτερα / αργότερα κατά 0,25″ · ▲ ▼ κατά 1″ · OK τέλος</string>
     <string name="subtitle_sync_external_only">Ο συγχρονισμός δουλεύει για υπότιτλους που στάλθηκαν από τον υπολογιστή ή την επέκταση</string>
     <string name="subtitle_synced">Οι υπότιτλοι συγχρονίστηκαν με τον ήχο: %1$s</string>
+    <string name="tab_channels">Κανάλια</string>
+    <string name="channels_all">Όλα τα κανάλια</string>
+    <string name="channels_favorites">★ Αγαπημένα</string>
+    <string name="channels_empty_title">Δεν υπάρχουν κανάλια ακόμα</string>
+    <string name="channels_empty_body">Στον υπολογιστή άνοιξε το TVmedia → 📺 Κανάλια και πρόσθεσε τα κανάλια σου. Εμφανίζονται εδώ μόνα τους και παίζουν ακόμα κι όταν ο υπολογιστής είναι κλειστός.</string>
+    <string name="channels_hint">OK για να δεις. Όσο βλέπεις: ▲ ▼ ή CH+ / CH− αλλάζουν κανάλι, οι αριθμοί πάνε κατευθείαν σε κανάλι.</string>
+    <string name="channel_banner">%1$d  %2$s</string>
+    <string name="channel_typing">Κανάλι %1$s</string>
+    <string name="channel_missing">Δεν υπάρχει κανάλι %1$d</string>
 </resources>

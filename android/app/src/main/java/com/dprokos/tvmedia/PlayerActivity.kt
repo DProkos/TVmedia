@@ -62,6 +62,11 @@ class PlayerActivity : Activity() {
     /** Live μετάδοση καρτέλας: χωρίς ιστορικό/συνέχεια, με μικρό buffer για λίγη καθυστέρηση. */
     private var liveMirror = false
     private var consumedKeyCode = KeyEvent.KEYCODE_UNKNOWN
+    /** Κανάλι της λίστας (ο αριθμός του, 0 = όχι κανάλι) και η κατηγορία από την οποία άνοιξε. */
+    private var channelNumber = 0
+    private var channelCategory: String? = null
+    private var digits = ""
+    private val digitsTask = Runnable { goToTypedChannel() }
     /** Ο υπότιτλος που μόλις στάλθηκε: ανοίγει αυτός, όποια γλώσσα κι αν είναι. */
     private var pendingSubtitle: String? = null
 
@@ -134,10 +139,17 @@ class PlayerActivity : Activity() {
         pendingSubtitle = null
         endSyncMode(save = false)
         liveMirror = intent.getBooleanExtra(EXTRA_LIVE_MIRROR, false)
-        // Στη μετάδοση καρτέλας τα controls δεν χρειάζονται (εμφανίζονται με το OK).
-        playerView.controllerAutoShow = !liveMirror
-        if (liveMirror) playerView.hideController()
-        val previous = if (liveMirror) null else store.find(url)
+        val isChannel = intent.getIntExtra(EXTRA_CHANNEL, 0) > 0
+        // Στη μετάδοση καρτέλας και στα κανάλια τα controls δεν χρειάζονται (εμφανίζονται με το OK)·
+        // στα κανάλια έτσι τα ▲▼ αλλάζουν αμέσως κανάλι.
+        playerView.controllerAutoShow = !liveMirror && !isChannel
+        if (liveMirror || isChannel) playerView.hideController()
+        channelNumber = intent.getIntExtra(EXTRA_CHANNEL, 0)
+        channelCategory = intent.getStringExtra(EXTRA_CHANNEL_CATEGORY)
+        // Κανάλια και μετάδοση καρτέλας δεν μπαίνουν στο ιστορικό (είναι live).
+        val noHistory = liveMirror || channelNumber > 0
+        if (channelNumber > 0) ChannelStore.lastChannel = channelNumber
+        val previous = if (noHistory) null else store.find(url)
         val entry = HistoryEntry(
             url = url,
             title = intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }
@@ -151,7 +163,7 @@ class PlayerActivity : Activity() {
             positionMs = previous?.positionMs ?: 0,
             durationMs = previous?.durationMs ?: 0,
         )
-        if (!liveMirror) store.put(entry)
+        if (!noHistory) store.put(entry)
         request = entry
         mimeType = intent.getStringExtra(EXTRA_MIME)
         mimeResolved = mimeType != null || !needsProbe(url)
@@ -159,11 +171,15 @@ class PlayerActivity : Activity() {
         retryCount = 0
         resumePlayWhenReady = true
         resumePositionMs =
-            if (liveMirror || intent.getBooleanExtra(EXTRA_START_OVER, false)) 0 else entry.resumePositionMs()
+            if (noHistory || intent.getBooleanExtra(EXTRA_START_OVER, false)) 0 else entry.resumePositionMs()
 
-        findViewById<TextView>(R.id.title).text = entry.title
-        findViewById<TextView>(R.id.subtitle).text = entry.host
-        if (resumePositionMs > 0) {
+        findViewById<TextView>(R.id.title).text =
+            if (channelNumber > 0) "$channelNumber  ${entry.title}" else entry.title
+        findViewById<TextView>(R.id.subtitle).text =
+            if (channelNumber > 0) categoryLabel(channelCategory) else entry.host
+        if (channelNumber > 0) {
+            showMessage(getString(R.string.channel_banner, channelNumber, entry.title), autoHideMs = 3_000)
+        } else if (resumePositionMs > 0) {
             showMessage(getString(R.string.resuming, formatTime(resumePositionMs)), autoHideMs = 4_000)
         } else {
             messageView.visibility = View.GONE
@@ -265,7 +281,7 @@ class PlayerActivity : Activity() {
     /** Νέος υπότιτλος στο βίντεο που παίζει: συνεχίζει από το ίδιο σημείο και τον ανοίγει. */
     private fun addSubtitleTrack(track: SubtitleTrack, replaceUrl: String = ""): Boolean {
         val req = request ?: return false
-        if (liveMirror) return false
+        if (liveMirror || channelNumber > 0) return false
         val subtitles = (req.subtitles.filter { it.url != track.url && it.url != replaceUrl } + track).takeLast(20)
         val updated = req.copy(subtitles = subtitles, subtitleOffsetMs = 0)
         request = updated
@@ -392,7 +408,7 @@ class PlayerActivity : Activity() {
     private fun savePosition() {
         val p = player ?: return
         val req = request ?: return
-        if (liveMirror) return
+        if (liveMirror || channelNumber > 0) return
         if (p.playbackState == Player.STATE_IDLE && p.duration == C.TIME_UNSET) return  // δεν φόρτωσε ακόμα
         if (p.isCurrentMediaItemLive) {
             store.updateProgress(req.url, 0, 0)
@@ -549,10 +565,16 @@ class PlayerActivity : Activity() {
                     } else {
                         false
                     }
+                KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> zap(1)
+                KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> zap(-1)
+                in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> typeDigit(event.keyCode - KeyEvent.KEYCODE_0)
+                in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> typeDigit(event.keyCode - KeyEvent.KEYCODE_NUMPAD_0)
                 KeyEvent.KEYCODE_CAPTIONS -> p != null && toggleSubtitles(p)
                 KeyEvent.KEYCODE_MENU -> p != null && !liveMirror && startSyncMode(p)
-                KeyEvent.KEYCODE_DPAD_UP -> !controllerVisible && p != null && !liveMirror &&
-                    request?.subtitles?.isNotEmpty() == true && startSyncMode(p)
+                // Σε κανάλι: ▲▼ (με κρυφά χειριστήρια) αλλάζουν κανάλι.
+                KeyEvent.KEYCODE_DPAD_UP -> !controllerVisible && (if (channelNumber > 0) zap(1) else
+                    p != null && !liveMirror && request?.subtitles?.isNotEmpty() == true && startSyncMode(p))
+                KeyEvent.KEYCODE_DPAD_DOWN -> !controllerVisible && channelNumber > 0 && zap(-1)
                 else -> false
             }
             if (handled) {
@@ -561,6 +583,56 @@ class PlayerActivity : Activity() {
             }
         }
         return playerView.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
+    }
+
+    // ---------- Κανάλια ----------
+
+    private fun categoryLabel(category: String?) = when (category) {
+        ChannelCatalog.FAVORITES -> getString(R.string.channels_favorites)
+        null, ChannelCatalog.ALL -> getString(R.string.channels_all)
+        else -> category
+    }
+
+    /** Επόμενο/προηγούμενο κανάλι της κατηγορίας από την οποία άνοιξε. */
+    private fun zap(delta: Int): Boolean {
+        if (channelNumber <= 0) return false
+        val catalog = ChannelStore.get(this)
+        val list = catalog.inCategory(channelCategory).ifEmpty { catalog.channels }
+        if (list.isEmpty()) return false
+        val index = list.indexOfFirst { it.n == channelNumber }
+        val next = list[((if (index < 0) 0 else index + delta) % list.size + list.size) % list.size]
+        playChannel(next, channelCategory)
+        return true
+    }
+
+    /** Αριθμοί: πας κατευθείαν στο κανάλι (λίγο μετά το τελευταίο ψηφίο). */
+    private fun typeDigit(digit: Int): Boolean {
+        if (ChannelStore.get(this).channels.isEmpty()) return false
+        if (digits.length >= 4) digits = ""
+        digits += digit
+        showMessage(getString(R.string.channel_typing, digits))
+        handler.removeCallbacks(digitsTask)
+        handler.postDelayed(digitsTask, 1_500)
+        return true
+    }
+
+    private fun goToTypedChannel() {
+        val n = digits.toIntOrNull() ?: 0
+        digits = ""
+        val catalog = ChannelStore.get(this)
+        val channel = catalog.byNumber(n)
+        if (channel == null) {
+            showMessage(getString(R.string.channel_missing, n), autoHideMs = 2_500)
+            return
+        }
+        val keep = channelCategory.takeIf { cat -> catalog.inCategory(cat).any { it.n == n } }
+        playChannel(channel, keep)
+    }
+
+    private fun playChannel(channel: Channel, category: String?) {
+        val next = channelIntent(this, channel, category)
+        setIntent(next)
+        handleIntent(next)
     }
 
     private fun seekBy(p: Player, deltaMs: Long): Boolean {
@@ -673,6 +745,20 @@ class PlayerActivity : Activity() {
         const val EXTRA_START_OVER = "start_over"
         const val EXTRA_LIVE_MIRROR = "live_mirror"
         const val EXTRA_SUBTITLES = "subtitles"
+        const val EXTRA_CHANNEL = "channel"
+        const val EXTRA_CHANNEL_CATEGORY = "channel_category"
+
+        /** Άνοιγμα καναλιού της λίστας (από την αρχική οθόνη ή με αλλαγή καναλιού). */
+        fun channelIntent(context: android.content.Context, channel: Channel, category: String?): Intent =
+            Intent(context, PlayerActivity::class.java)
+                .putExtra(EXTRA_URL, channel.url)
+                .putExtra(EXTRA_TITLE, channel.name)
+                .putExtra(EXTRA_CHANNEL, channel.n)
+                .putExtra(EXTRA_CHANNEL_CATEGORY, category)
+                .apply {
+                    channel.userAgent?.let { putExtra(EXTRA_USER_AGENT, it) }
+                    channel.referer?.let { putExtra(EXTRA_REFERER, it) }
+                }
 
         private const val SAVE_INTERVAL_MS = 10_000L
         private const val SEEK_BACK_MS = 10_000L

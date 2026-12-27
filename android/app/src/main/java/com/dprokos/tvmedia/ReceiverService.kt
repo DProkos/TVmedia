@@ -32,6 +32,9 @@ import kotlin.concurrent.thread
  *   POST /subtitle ← {"url", "lang", "label", "replace"?}: υπότιτλος στο βίντεο που παίζει ήδη
  *                  ("replace": το URL ενός υποτίτλου που αντικαθίσταται, π.χ. από τη συγχρονισμένη του εκδοχή)
  *   POST /stop  → κλείνει την αναπαραγωγή
+ *   POST /channels ← {"version", "categories": [...], "channels": [{"n", "name", "url", "category", "logo",
+ *                  "fav", "user_agent", "referer"}]}: η λίστα καναλιών (την κρατάει η TV)
+ *   (στο /play, "channel": n = ο αριθμός του καναλιού, για αλλαγή καναλιού με το τηλεχειριστήριο)
  *
  * Δέχεται μόνο συνδέσεις από το τοπικό δίκτυο. Τρέχει ως foreground service ώστε
  * να μην το κλείνει το σύστημα· ξεκινά με την TV (BootReceiver) και με την εφαρμογή.
@@ -116,7 +119,8 @@ class ReceiverService : Service() {
                         length = line.substringAfter(":").trim().toIntOrNull() ?: 0
                     }
                 }
-                if (length !in 0..MAX_BODY) return reply(client.getOutputStream(), 413, error("too large"))
+                val limit = if (path == "/channels") MAX_CHANNELS_BODY else MAX_BODY
+                if (length !in 0..limit) return reply(client.getOutputStream(), 413, error("too large"))
                 val body = ByteArray(length)
                 var read = 0
                 while (read < length) {
@@ -142,6 +146,10 @@ class ReceiverService : Service() {
                         val replace = runCatching { JSONObject(text).optString("replace") }.getOrDefault("")
                         val ok = track != null && onMain { PlayerActivity.addSubtitle(track, replace) } == true
                         reply(out, if (ok) 200 else 409, if (ok) JSONObject().put("ok", true) else error("not playing"))
+                    }
+                    method == "POST" && path == "/channels" -> {
+                        val ok = ChannelStore.save(applicationContext, String(body, Charsets.UTF_8))
+                        reply(out, if (ok) 200 else 400, if (ok) JSONObject().put("ok", true) else error("bad list"))
                     }
                     method == "POST" && path == "/stop" -> {
                         main.post { PlayerActivity.stopCurrent() }
@@ -177,6 +185,7 @@ class ReceiverService : Service() {
             .put("app", "tvmedia")
             .put("name", deviceName())
             .put("version", version)
+            .put("channels", ChannelStore.get(applicationContext).version)
             // Χωρίς αυτήν (Android 10+) ο player δεν ανοίγει μόνος του από το παρασκήνιο.
             .put("overlay", Build.VERSION.SDK_INT < 29 || android.provider.Settings.canDrawOverlays(this))
     }
@@ -199,6 +208,7 @@ class ReceiverService : Service() {
             json.optJSONArray(PlayerActivity.EXTRA_SUBTITLES)?.let { putExtra(PlayerActivity.EXTRA_SUBTITLES, it.toString().take(20_000)) }
             putExtra(PlayerActivity.EXTRA_LIVE_MIRROR, json.optBoolean(PlayerActivity.EXTRA_LIVE_MIRROR))
             putExtra(PlayerActivity.EXTRA_START_OVER, json.optBoolean(PlayerActivity.EXTRA_START_OVER))
+            json.optInt(PlayerActivity.EXTRA_CHANNEL).takeIf { it > 0 }?.let { putExtra(PlayerActivity.EXTRA_CHANNEL, it) }
         }
         wakeScreen()
         return try {
@@ -263,6 +273,7 @@ class ReceiverService : Service() {
         private const val CHANNEL = "receiver"
         private const val NOTIFICATION_ID = 1
         private const val MAX_BODY = 64 * 1024
+        private const val MAX_CHANNELS_BODY = 8 * 1024 * 1024
 
         fun start(context: Context) {
             val intent = Intent(context, ReceiverService::class.java)

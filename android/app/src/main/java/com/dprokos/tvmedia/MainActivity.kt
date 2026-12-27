@@ -16,13 +16,19 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import java.net.Inet4Address
 import java.net.NetworkInterface
 
-/** Αρχική οθόνη: το ιστορικό, για να συνεχίζεις βίντεο από εκεί που σταμάτησες. */
+/**
+ * Αρχική οθόνη, με δύο καρτέλες: το ιστορικό (για να συνεχίζεις βίντεο από εκεί που
+ * σταμάτησες) και τα κανάλια που οργανώνεις στο TVmedia του υπολογιστή.
+ */
 class MainActivity : Activity() {
     private lateinit var store: HistoryStore
     private lateinit var list: LinearLayout
@@ -30,6 +36,24 @@ class MainActivity : Activity() {
     private lateinit var content: View
     private lateinit var empty: View
     private var focusedUrl: String? = null
+
+    private lateinit var tabHistory: TextView
+    private lateinit var tabChannels: TextView
+    private lateinit var channelsSection: View
+    private lateinit var channelsEmpty: View
+    private lateinit var categoriesView: LinearLayout
+    private lateinit var grid: RecyclerView
+    private val adapter = ChannelAdapter()
+    private var catalog = ChannelCatalog.EMPTY
+    private var category: String = ChannelCatalog.ALL
+    private var historyCount = 0
+    private var tab = TAB_HISTORY
+    private val prefs by lazy { getSharedPreferences("home", MODE_PRIVATE) }
+    private var pendingCategory: String? = null
+    /** Η καρτέλα αλλάζει με την εστίαση μόνο αφού πατήσεις κουμπί: όταν ανοίγει η οθόνη,
+     *  το Android δίνει μόνο του την εστίαση στην πρώτη καρτέλα. */
+    private var keyPressed = false
+    private val selectCategoryTask = Runnable { pendingCategory?.let { showCategory(it) } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,7 +65,185 @@ class MainActivity : Activity() {
         empty = findViewById(R.id.empty)
         findViewById<TextView>(R.id.tv_address).text =
             localIpAddress()?.let { getString(R.string.tv_address, it) } ?: ""
+
+        tabHistory = findViewById(R.id.tab_history)
+        tabChannels = findViewById(R.id.tab_channels)
+        channelsSection = findViewById(R.id.channels_section)
+        channelsEmpty = findViewById(R.id.channels_empty)
+        categoriesView = findViewById(R.id.categories)
+        grid = findViewById(R.id.channel_grid)
+        grid.layoutManager = GridLayoutManager(this, COLUMNS)
+        grid.adapter = adapter
+        grid.itemAnimator = null
+        for ((view, which) in listOf(tabHistory to TAB_HISTORY, tabChannels to TAB_CHANNELS)) {
+            view.setOnFocusChangeListener { _, hasFocus -> if (hasFocus && keyPressed) showTab(which) }
+            view.setOnClickListener { showTab(which) }
+        }
+        category = prefs.getString("category", null) ?: ChannelCatalog.ALL
+        tab = prefs.getString("tab", null) ?: TAB_HISTORY
         ReceiverService.start(this)
+    }
+
+    override fun onPause() {
+        ChannelStore.onChanged = null
+        super.onPause()
+    }
+
+    // ---------- Καρτέλες ----------
+
+    private fun showTab(which: String) {
+        tab = which
+        prefs.edit().putString("tab", which).apply()
+        tabHistory.isSelected = which == TAB_HISTORY
+        tabChannels.isSelected = which == TAB_CHANNELS
+        applyVisibility()
+    }
+
+    private fun applyVisibility() {
+        val history = tab == TAB_HISTORY
+        val hasChannels = catalog.channels.isNotEmpty()
+        content.visibility = if (history && historyCount > 0) View.VISIBLE else View.GONE
+        empty.visibility = if (history && historyCount == 0) View.VISIBLE else View.GONE
+        channelsSection.visibility = if (!history && hasChannels) View.VISIBLE else View.GONE
+        channelsEmpty.visibility = if (!history && !hasChannels) View.VISIBLE else View.GONE
+    }
+
+    // ---------- Κανάλια ----------
+
+    private fun renderChannels() {
+        catalog = ChannelStore.get(this)
+        val categories = catalog.visibleCategories()
+        if (category !in categories) category = ChannelCatalog.ALL
+        categoriesView.removeAllViews()
+        val inflater = LayoutInflater.from(this)
+        for (name in categories) {
+            val item = inflater.inflate(R.layout.item_category, categoriesView, false) as TextView
+            item.tag = name
+            item.text = when (name) {
+                ChannelCatalog.FAVORITES -> getString(R.string.channels_favorites)
+                ChannelCatalog.ALL -> getString(R.string.channels_all)
+                else -> name
+            }
+            item.isSelected = name == category
+            item.setOnFocusChangeListener { _, hasFocus ->
+                if (!hasFocus) return@setOnFocusChangeListener
+                // Λίγο μετά, για να μην ξαναφτιάχνεται η λίστα σε κάθε κατηγορία που περνάς.
+                pendingCategory = name
+                categoriesView.removeCallbacks(selectCategoryTask)
+                categoriesView.postDelayed(selectCategoryTask, 150)
+            }
+            item.setOnKeyListener { _, keyCode, event ->
+                if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && event.action == KeyEvent.ACTION_DOWN) {
+                    if (pendingCategory == name) {
+                        categoriesView.removeCallbacks(selectCategoryTask)
+                        showCategory(name)
+                    }
+                    focusGrid(adapter.positionOf(ChannelStore.lastChannel))
+                    true
+                } else {
+                    false
+                }
+            }
+            categoriesView.addView(item)
+        }
+        adapter.submit(catalog.inCategory(category))
+    }
+
+    private fun showCategory(name: String) {
+        pendingCategory = null
+        if (name == category && adapter.itemCount > 0) return
+        category = name
+        prefs.edit().putString("category", name).apply()
+        for (i in 0 until categoriesView.childCount) {
+            val child = categoriesView.getChildAt(i)
+            child.isSelected = child.tag == name
+        }
+        adapter.submit(catalog.inCategory(name))
+        grid.scrollToPosition(0)
+    }
+
+    private fun focusGrid(position: Int, attempt: Int = 0) {
+        if (adapter.itemCount == 0) return
+        val target = position.coerceIn(0, adapter.itemCount - 1)
+        if (attempt == 0) grid.scrollToPosition(target)
+        // Οι κάρτες υπάρχουν μόνο αφού στηθεί η λίστα: ξαναδοκιμάζει λίγο αργότερα.
+        grid.postDelayed({
+            val view = grid.findViewHolderForAdapterPosition(target)?.itemView
+            if (view != null) view.requestFocus()
+            else if (attempt < 6) focusGrid(target, attempt + 1)
+            else grid.getChildAt(0)?.requestFocus()
+        }, if (attempt == 0) 0L else 60L)
+    }
+
+    private fun focusSelectedCategory() {
+        for (i in 0 until categoriesView.childCount) {
+            val child = categoriesView.getChildAt(i)
+            if (child.tag == category) {
+                child.requestFocus()
+                return
+            }
+        }
+    }
+
+    private fun openChannel(channel: Channel) {
+        startActivity(PlayerActivity.channelIntent(this, channel, category))
+    }
+
+    private inner class ChannelAdapter : RecyclerView.Adapter<ChannelAdapter.Holder>() {
+        private var items: List<Channel> = emptyList()
+
+        fun submit(list: List<Channel>) {
+            items = list
+            @Suppress("NotifyDataSetChanged")
+            notifyDataSetChanged()
+        }
+
+        fun positionOf(n: Int) = items.indexOfFirst { it.n == n }.coerceAtLeast(0)
+
+        override fun getItemCount() = items.size
+
+        override fun onCreateViewHolder(parent: android.view.ViewGroup, viewType: Int) =
+            Holder(LayoutInflater.from(parent.context).inflate(R.layout.item_channel, parent, false))
+
+        override fun onBindViewHolder(holder: Holder, position: Int) = holder.bind(items[position])
+
+        inner class Holder(view: View) : RecyclerView.ViewHolder(view) {
+            private val logo = view.findViewById<ImageView>(R.id.logo)
+            private val initials = view.findViewById<TextView>(R.id.initials)
+            private val number = view.findViewById<TextView>(R.id.number)
+            private val name = view.findViewById<TextView>(R.id.name)
+
+            init {
+                view.setOnFocusChangeListener { v, hasFocus ->
+                    val scale = if (hasFocus) 1.06f else 1f
+                    v.animate().scaleX(scale).scaleY(scale).setDuration(120).start()
+                    if (hasFocus) items.getOrNull(bindingAdapterPosition)?.let { ChannelStore.lastChannel = it.n }
+                }
+                view.setOnClickListener { items.getOrNull(bindingAdapterPosition)?.let { openChannel(it) } }
+                view.setOnKeyListener { _, keyCode, event ->
+                    // Αριστερά από την πρώτη στήλη: πίσω στην κατηγορία (όχι σε όποια είναι δίπλα).
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT && event.action == KeyEvent.ACTION_DOWN &&
+                        bindingAdapterPosition % COLUMNS == 0
+                    ) {
+                        focusSelectedCategory()
+                        true
+                    } else {
+                        false
+                    }
+                }
+            }
+
+            fun bind(channel: Channel) {
+                number.text = channel.n.toString()
+                name.text = if (channel.fav) "★ ${channel.name}" else channel.name
+                initials.text = channel.name.split(' ', '-', '_').filter { it.isNotBlank() }.take(2)
+                    .joinToString("") { it.take(1).uppercase() }
+                initials.visibility = View.VISIBLE
+                ImageLoader.load(logo, channel.logo, 240, 144) { ok ->
+                    initials.visibility = if (ok) View.GONE else View.VISIBLE
+                }
+            }
+        }
     }
 
     /**
@@ -67,22 +269,44 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        keyPressed = false
+        renderChannels()
         render()
+        // Άδειο ιστορικό αλλά υπάρχουν κανάλια: ανοίγουν τα κανάλια.
+        if (!prefs.contains("tab") || (tab == TAB_HISTORY && historyCount == 0)) {
+            tab = if (historyCount == 0 && catalog.channels.isNotEmpty()) TAB_CHANNELS else TAB_HISTORY
+        }
+        showTab(tab)
+        if (tab == TAB_CHANNELS) {
+            if (catalog.channels.isNotEmpty()) focusGrid(adapter.positionOf(ChannelStore.lastChannel))
+            else tabChannels.requestFocus()
+        } else if (historyCount == 0) {
+            tabHistory.requestFocus()
+        }
+        ChannelStore.onChanged = {
+            // Νέα λίστα από τον υπολογιστή: ανανέωση, χωρίς να χάνεται η θέση σου.
+            val focusInGrid = grid.hasFocus()
+            renderChannels()
+            showTab(tab)
+            if (focusInGrid) focusGrid(adapter.positionOf(ChannelStore.lastChannel))
+        }
         askOverlayPermission()
     }
 
     private fun render() {
         val items = store.all()
-        content.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
-        empty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
+        historyCount = items.size
 
         list.removeAllViews()
         val inflater = LayoutInflater.from(this)
         items.forEach { list.addView(createRow(inflater, it)) }
 
         // Η εστίαση μένει στο βίντεο που ήταν επιλεγμένο (π.χ. μετά την αναπαραγωγή).
-        val index = items.indexOfFirst { it.url == focusedUrl }.coerceAtLeast(0)
-        list.getChildAt(index)?.requestFocus()
+        applyVisibility()
+        if (tab == TAB_HISTORY) {
+            val index = items.indexOfFirst { it.url == focusedUrl }.coerceAtLeast(0)
+            list.getChildAt(index)?.requestFocus()
+        }
     }
 
     private fun createRow(inflater: LayoutInflater, entry: HistoryEntry): View {
@@ -117,6 +341,11 @@ class MainActivity : Activity() {
             true
         }
         return row
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        keyPressed = true
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
@@ -184,6 +413,9 @@ class MainActivity : Activity() {
 
     private companion object {
         var overlayAsked = false
+        const val TAB_HISTORY = "history"
+        const val TAB_CHANNELS = "channels"
+        const val COLUMNS = 4
     }
 }
 

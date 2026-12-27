@@ -31,6 +31,7 @@ import pychromecast
 import pystray
 from PIL import Image
 
+import channels
 import subsync
 import winintegration
 from i18n import LANGUAGES, get_language, set_language, system_language, t
@@ -43,7 +44,7 @@ except Exception:  # χωρίς drag & drop αν λείπει η βιβλιοθ�
     TkinterDnD = None
 
 APP_NAME = "TVmedia"
-APP_VERSION = "1.4.1"
+APP_VERSION = "1.5.0"
 
 VLC_PACKAGE_ACTIVITY = "org.videolan.vlc/org.videolan.vlc.gui.video.VideoPlayerActivity"
 VLC_PACKAGE_NAME = "org.videolan.vlc"
@@ -53,7 +54,8 @@ VLC_PACKAGE_NAME = "org.videolan.vlc"
 # είναι μικρότερο από αυτό.
 PLAYER_PACKAGE = "com.dprokos.tvmedia"
 PLAYER_ACTIVITY = f"{PLAYER_PACKAGE}/.PlayerActivity"
-PLAYER_VERSION_CODE = 8
+PLAYER_VERSION_CODE = 9
+CHANNELS_MIN_PLAYER = 9  # από αυτή την έκδοση ο player δέχεται λίστα καναλιών
 DEFAULT_ADB_PORT = 5555
 
 # Επίσημο, σταθερό mirror του VideoLAN που πάντα δείχνει στην τελευταία έκδοση
@@ -457,6 +459,12 @@ def direct_add_subtitle(host: str, url: str, lang: str | None, label: str | None
     if reply is None:
         return False, "no response"
     return bool(reply.get("ok")), str(reply.get("error", "ok"))
+
+
+def direct_send_channels(host: str, payload: dict) -> bool:
+    """Στέλνει όλη τη λίστα καναλιών στον TVmedia Player (την κρατάει η TV)."""
+    reply = _direct_request(host, "/channels", payload, timeout=15)
+    return bool(reply and reply.get("ok"))
 
 
 def direct_status(host: str, timeout: float = 1.5) -> dict | None:
@@ -907,6 +915,10 @@ class CastApp:
 
         self.devices: dict[str, str] = {}  # εμφανιζόμενο όνομα -> διεύθυνση ADB
         self.tv_status: dict[str, dict] = {}  # διεύθυνση -> τι παίζει (από τον TVmedia Player)
+        self.channels_window = None
+        self._channels_payload = channels.payload(channels.load())
+        self._channels_tried: dict[str, tuple[str, float]] = {}  # διεύθυνση -> (έκδοση λίστας, πότε)
+        self._channels_lock = threading.Lock()
         self._stopping = threading.Event()
         self.cast_browser = None
         self.ui_queue: queue.Queue = queue.Queue()
@@ -1028,6 +1040,7 @@ class CastApp:
         menubar.add_cascade(label="Language / Γλώσσα", menu=language_menu)
         menubar.add_command(label=t("menu_settings"), command=self.show_settings)
         tv_menu = tk.Menu(menubar, tearoff=0)
+        tv_menu.add_command(label=t("menu_channels"), command=self.open_channels)
         tv_menu.add_command(label=t("menu_install_player"), command=self.install_player)
         menubar.add_cascade(label=t("menu_tv"), menu=tv_menu)
         help_menu = tk.Menu(menubar, tearoff=0)
@@ -1130,6 +1143,8 @@ class CastApp:
         self.refresh_btn = ui.FlatButton(header, t("tv_search_btn"), self.refresh_devices, kind="ghost",
                                          font=ui.FONT)
         self.refresh_btn.pack(side="right")
+        ui.FlatButton(header, t("channels_btn"), self.open_channels, kind="ghost",
+                      font=ui.FONT).pack(side="right", padx=(0, 6))
 
         # ---------- τι θα παίξει ----------
         source = tk.Frame(self.root, bg=ui.SURFACE, padx=14, pady=12)
@@ -1282,6 +1297,7 @@ class CastApp:
                 if status is not None:
                     result = {"kind": "player", **status,
                               "adb": tv_port_reachable(address, timeout=0.6)}
+                    self._sync_channels_to(address)
                 elif tv_alive_quick(address):
                     result = {"kind": "no_player"}
                 else:
@@ -1792,15 +1808,50 @@ class CastApp:
             if address not in known:
                 found[f"{name} · {t('direct_tv_label')}  ({ip})"] = address
 
-        self.ui(self._on_discovery_done, found, error)
+        moved = self._moved_tvs(found)
+        self.ui(self._on_discovery_done, found, error, moved)
 
-    def _on_discovery_done(self, found: dict[str, str], error: Exception | None):
+    @staticmethod
+    def _moved_tvs(found: dict[str, str]) -> dict[str, str]:
+        """Thread: παλιά διεύθυνση -> νέα, για TV που άλλαξαν IP (π.χ. από WiFi 2.4 σε 5 GHz).
+        Το Android δίνει άλλη (τυχαία) MAC σε κάθε δίκτυο, οπότε ταιριάζουμε με το όνομα:
+        μόνο αν μία μόνο από όσες βρέθηκαν έχει αυτό το όνομα και η παλιά δεν απαντά πια."""
+        def base(name: str) -> str:  # χωρίς το « · χωρίς ADB»
+            return name.split(" · ")[0].strip()
+
+        by_name: dict[str, list[str]] = {}
+        for label, address in found.items():
+            by_name.setdefault(base(label.rsplit("  (", 1)[0]), []).append(address)
+        moved = {}
+        for address, name in load_config().get("known_tvs", {}).items():
+            matches = by_name.get(base(name), [])
+            if address in found.values() or len(matches) != 1:
+                continue
+            info = direct_player_info(host_of(address), timeout=1.5)
+            if (info and base(str(info.get("name", ""))) == base(name)) or (not info and tv_port_reachable(address, timeout=0.8)):
+                continue  # απαντά ακόμα εκεί: ίσως δεύτερη TV με το ίδιο όνομα
+            moved[address] = matches[0]
+        return moved
+
+    def _on_discovery_done(self, found: dict[str, str], error: Exception | None,
+                           moved: dict[str, str] | None = None):
         self.discovering = False
         self.devices = found
         if found:  # για τη λίστα της επέκτασης, ακόμα κι αν η TV είναι κλειστή
-            known = load_config().get("known_tvs", {})
+            cfg = load_config()
+            known = cfg.get("known_tvs", {})
+            changes = {}
+            for old, new in (moved or {}).items():
+                known.pop(old, None)
+                self._log_detail(t("tv_moved", old=host_of(old), new=host_of(new)))
+                for key in ("default_tv_address", "last_address"):
+                    if cfg.get(key) == old:
+                        changes[key] = new
+                typed = self.adb_address_entry.get().strip()
+                if typed and normalize_address(typed) == old:
+                    self._set_address(new)
             known.update({address: label.rsplit("  (", 1)[0] for label, address in found.items()})
-            update_config(known_tvs=known)
+            update_config(known_tvs=known, **changes)
         self.refresh_btn.state(["!disabled"])
         self._rebuild_tiles()
 
@@ -1956,6 +2007,93 @@ class CastApp:
         messagebox.showinfo(t("adb_needed_title"), t("adb_why_body"), parent=self.root)
 
     # ---------- Υπότιτλοι στο βίντεο που παίζει ήδη ----------
+
+    # ---------- Κανάλια ----------
+
+    def open_channels(self):
+        window = self.channels_window
+        if window is not None and window.win.winfo_exists():
+            window.win.deiconify()
+            window.win.lift()
+            window.win.focus_force()
+            return
+        import channels_ui
+        self.channels_window = channels_ui.ChannelsWindow(self.root, on_change=self._channels_changed,
+                                                          on_play=self._play_channel,
+                                                          icon=resource_path("logo.ico"))
+
+    def _channels_changed(self, data: dict):
+        """Η λίστα άλλαξε: στέλνεται (λίγο μετά, για να μαζευτούν οι αλλαγές) σε όλες τις TV."""
+        self._channels_payload = channels.payload(data)
+        if getattr(self, "_channels_after", None):
+            self.root.after_cancel(self._channels_after)
+        self._channels_after = self.root.after(1200, self._push_channels_all)
+
+    def _push_channels_all(self):
+        self._channels_after = None
+        addresses = list(self.tiles)
+
+        def work():
+            sent = sum(1 for address in addresses if self._sync_channels_to(address, force=True))
+            self.ui(self._channels_status, t("ch_sent", n=sent) if sent else t("ch_not_sent"))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _channels_status(self, text: str):
+        window = self.channels_window
+        if window is not None:
+            window.set_status(text)
+
+    def _sync_channels_to(self, address: str, force: bool = False) -> bool:
+        """Thread: στέλνει τη λίστα στην TV αν δεν την έχει ήδη (ελέγχει την έκδοσή της).
+        Μία προσπάθεια ανά 5 λεπτά για κάθε TV, εκτός αν άλλαξε η λίστα."""
+        payload = self._channels_payload
+        version = payload["version"]
+        with self._channels_lock:
+            tried = self._channels_tried.get(address)
+            if not force and tried and tried[0] == version and time.time() - tried[1] < 300:
+                return False
+            self._channels_tried[address] = (version, time.time())
+        host = host_of(address)
+        info = direct_player_info(host)
+        if not info or int(info.get("version") or 0) < CHANNELS_MIN_PLAYER:
+            return False
+        if info.get("channels") == version:
+            return True
+        if not payload["channels"] and not info.get("channels"):
+            return True  # δεν υπάρχουν κανάλια ούτε εδώ ούτε εκεί
+        ok = direct_send_channels(host, payload)
+        if ok:
+            self.log(t("ch_sent_to", name=self._tv_name(address), n=len(payload["channels"])))
+        return ok
+
+    def _tv_name(self, address: str) -> str:
+        tile = self.tiles.get(address)
+        return tile.name if tile else host_of(address)
+
+    def _play_channel(self, channel: dict):
+        """«Παίξε στην TV» από το παράθυρο καναλιών: στην TV που είναι επιλεγμένη."""
+        typed = self.adb_address_entry.get().strip()
+        address = normalize_address(typed) if typed else load_config().get("last_address")
+        if not address:
+            messagebox.showwarning(APP_NAME, t("ch_choose_tv"), parent=self.channels_window.win)
+            return
+        number = next((c["n"] for c in self._channels_payload["channels"] if c["url"] == channel["url"]), 0)
+
+        def work():
+            host = host_of(address)
+            self._sync_channels_to(address, force=True)
+            payload = {"url": channel["url"], "title": channel["name"], "channel": number}
+            if channel.get("user_agent"):
+                payload["user_agent"] = channel["user_agent"]
+            if channel.get("referer"):
+                payload["referer"] = channel["referer"]
+            reply = _direct_request(host, "/play", payload, timeout=10)
+            ok = bool(reply and reply.get("ok"))
+            self.ui(self._channels_status, t("ch_playing", name=channel["name"], tv=self._tv_name(address))
+                    if ok else t("ch_play_failed", tv=self._tv_name(address)))
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _playing_tv(self, target: str | None = None) -> str | None:
         """Η TV που παίζει τώρα βίντεο στον TVmedia Player: πρώτα αυτή που διάλεξε ο χρήστης,

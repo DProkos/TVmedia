@@ -20,8 +20,8 @@ android {
         applicationId = "com.dprokos.tvmedia"
         minSdk = 21
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.4.1"
+        versionCode = 9
+        versionName = "1.5.0"
     }
 
     signingConfigs {
@@ -59,6 +59,7 @@ android {
 
 dependencies {
     implementation("androidx.annotation:annotation:1.9.1")
+    implementation("androidx.recyclerview:recyclerview:1.3.2")
     val media3 = "1.5.1"
     implementation("androidx.media3:media3-exoplayer:$media3")
     implementation("androidx.media3:media3-exoplayer-hls:$media3")

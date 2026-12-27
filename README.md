@@ -20,6 +20,7 @@ The app, the TV player, the extension and the installer are available in **Engli
 - **Your TVs at a glance**: each TV is drawn as a small screen with what it's playing, the progress, and pause/stop buttons.
 - **Subtitles**: the extension finds the page's subtitles and sends them with the video; a local video takes the subtitle files next to it (`Movie.srt`, `Movie.el.srt`). You can also add subtitles to a video that's already playing: right-click a subtitle file → *Subtitles to TV (TVmedia)*, or **To TV** in the extension.
 - **Subtitle sync**: for videos played from your PC, TVmedia listens to the movie's audio and fixes subtitles that are early, late or made for a different frame rate (needs [ffmpeg](https://ffmpeg.org): `winget install ffmpeg`). On the TV, **Menu** opens manual sync.
+- **Channels**: build your own channel list on the PC (*📺 Channels*): categories, favorites, logos, order, M3U import/export and a dead-link check. It goes to every TV by itself, and the TV keeps it, so channels play even when the PC is off.
 - **Tab casting**: when a site has no direct link, the extension captures the tab (picture and sound) and shows it on the TV with a delay of a couple of seconds.
 - **Works without ADB**: once TVmedia Player is on the TV, the app sends straight to it over your network.
 - **Wakes the TV** from standby (over ADB, and with Wake-on-LAN where the TV supports it).
@@ -79,6 +80,7 @@ TVmedia must be running for the extension to work. The extension only talks to `
 - The home screen lists recent videos. **OK** plays, **long-press OK** or **Menu** gives *Continue from…*, *Start over* and *Remove*.
 - While playing: **◀** back 10 s, **▶** forward 30 s, **OK** pause, **Back** shows or hides the controls, **CC** turns subtitles on or off, **Menu** (or **▲**) opens subtitle sync: **◀ ▶** move them 0.25 s earlier or later, **▲ ▼** 1 s, **OK** done.
 - Subtitles in the TV's language turn on by themselves. The subtitles button in the controls switches language.
+- **Channels** tab: categories on the left, channels on the right. While watching a channel, **▲ ▼** or **CH+ / CH−** change channel and the **number keys** jump straight to one.
 
 ## Troubleshooting
 
@@ -104,6 +106,9 @@ app.py              The app (Tkinter): sending, ADB, TV status, settings, tray
 ui_widgets.py       The main window's widgets (dark theme, TV screens)
 media_server.py     Serves local files, a proxy for links that need headers, and the live tab stream
 winintegration.py   Start with Windows and the right-click menu
+channels.py         The channel list (storage, M3U import/export)
+channels_ui.py      The Channels window
+subsync.py          Subtitle sync from the movie's audio
 i18n.py             App texts (Greek / English)
 extension/          Chrome/Edge extension (Manifest V3, texts in _locales/)
 android/            TVmedia Player for Android TV (Kotlin, Media3/ExoPlayer)
@@ -138,7 +143,7 @@ When you change the player, raise `versionCode` in `android/app/build.gradle.kts
 With PyInstaller (`pip install pyinstaller`), after building the APK:
 
 ```
-python -m PyInstaller --noconfirm --onefile --windowed --name TVmedia --icon "%CD%\logo.ico" --add-data "%CD%\platform-tools;platform-tools" --add-data "%CD%\apk;apk" --collect-submodules zeroconf --collect-all tkinterdnd2 --collect-data certifi --hidden-import pystray._win32 --distpath build\pyi-dist --workpath build\pyi-work --specpath build app.py
+python -m PyInstaller --noconfirm --onefile --windowed --name TVmedia --icon "%CD%\logo.ico" --add-data "%CD%\platform-tools;platform-tools" --add-data "%CD%\apk;apk" --collect-submodules zeroconf --collect-all tkinterdnd2 --collect-data certifi --hidden-import pystray._win32 --hidden-import channels_ui --distpath build\pyi-dist --workpath build\pyi-work --specpath build app.py
 ```
 
 The exe is written to `build\pyi-dist\TVmedia.exe`. It loads the icons and the extension from the folder it's in. adb and TVmedia Player are embedded in the exe; adb is copied to `%LOCALAPPDATA%\TVmedia\platform-tools` on first run.

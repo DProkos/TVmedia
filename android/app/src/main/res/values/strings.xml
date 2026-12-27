@@ -37,4 +37,13 @@
 ◀ ▶ earlier / later by 0.25″ · ▲ ▼ by 1″ · OK done</string>
     <string name="subtitle_sync_external_only">Sync works for subtitles sent from the PC or the extension</string>
     <string name="subtitle_synced">Subtitles synced with the audio: %1$s</string>
+    <string name="tab_channels">Channels</string>
+    <string name="channels_all">All channels</string>
+    <string name="channels_favorites">★ Favorites</string>
+    <string name="channels_empty_title">No channels yet</string>
+    <string name="channels_empty_body">On your computer, open TVmedia → 📺 Channels and add your channels. They appear here by themselves and keep working even when the computer is off.</string>
+    <string name="channels_hint">OK to watch. While watching: ▲ ▼ or CH+ / CH− change channel, numbers jump to a channel.</string>
+    <string name="channel_banner">%1$d  %2$s</string>
+    <string name="channel_typing">Channel %1$s</string>
+    <string name="channel_missing">There\'s no channel %1$d</string>
 </resources>

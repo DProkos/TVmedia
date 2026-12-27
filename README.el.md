@@ -20,6 +20,7 @@
 - **Οι τηλεοράσεις σου με μια ματιά**: κάθε TV φαίνεται σαν μικρή οθόνη με αυτό που παίζει, την πρόοδο και κουμπιά παύσης/stop.
 - **Υπότιτλοι**: η επέκταση βρίσκει τους υπότιτλους της σελίδας και τους στέλνει μαζί με το βίντεο· ένα τοπικό βίντεο παίρνει τα αρχεία υποτίτλων δίπλα του (`Ταινία.srt`, `Ταινία.el.srt`). Μπορείς να βάλεις υπότιτλους και σε βίντεο που παίζει ήδη: δεξί κλικ σε αρχείο υποτίτλων → *Υπότιτλοι στην TV (TVmedia)*, ή **Στην TV** στην επέκταση.
 - **Συγχρονισμός υποτίτλων**: για βίντεο που παίζουν από τον υπολογιστή, το TVmedia «ακούει» τον ήχο της ταινίας και διορθώνει υπότιτλους που έρχονται νωρίτερα, αργότερα ή είναι φτιαγμένοι για άλλα fps (χρειάζεται το [ffmpeg](https://ffmpeg.org): `winget install ffmpeg`). Στην TV, το **Μενού** ανοίγει τον χειροκίνητο συγχρονισμό.
+- **Κανάλια**: φτιάχνεις τη δική σου λίστα καναλιών στον υπολογιστή (*📺 Κανάλια*): κατηγορίες, αγαπημένα, λογότυπα, σειρά, εισαγωγή/εξαγωγή M3U και έλεγχος για link που δεν δουλεύουν. Πηγαίνει μόνη της σε κάθε TV και η TV την κρατάει, οπότε τα κανάλια παίζουν και με τον υπολογιστή κλειστό.
 - **Μετάδοση καρτέλας**: όταν ένα site δεν δίνει link, η επέκταση καταγράφει την καρτέλα (εικόνα και ήχο) και τη δείχνει στην TV με καθυστέρηση λίγων δευτερολέπτων.
 - **Δουλεύει χωρίς ADB**: όταν ο TVmedia Player είναι στην TV, το πρόγραμμα στέλνει απευθείας σε αυτόν μέσα από το δίκτυό σου.
 - **Ξυπνάει την TV** από την αδράνεια (με ADB, και με Wake-on-LAN όπου το υποστηρίζει η TV).
@@ -79,6 +80,7 @@
 - Η αρχική οθόνη δείχνει τα πρόσφατα βίντεο. **OK** για Play, **παρατεταμένο OK** ή **Μενού** για *Συνέχεια από…*, *Από την αρχή* και *Αφαίρεση*.
 - Στην αναπαραγωγή: **◀** πίσω 10″, **▶** μπροστά 30″, **OK** παύση, **Πίσω** εμφανίζει ή κρύβει τα controls, **CC** ανάβει ή σβήνει τους υπότιτλους, **Μενού** (ή **▲**) ανοίγει τον συγχρονισμό υποτίτλων: **◀ ▶** νωρίτερα ή αργότερα κατά 0,25″, **▲ ▼** κατά 1″, **OK** τέλος.
 - Οι υπότιτλοι στη γλώσσα της TV ανοίγουν μόνοι τους. Το κουμπί υποτίτλων στα controls αλλάζει γλώσσα.
+- Καρτέλα **Κανάλια**: κατηγορίες αριστερά, κανάλια δεξιά. Όσο βλέπεις κανάλι, τα **▲ ▼** ή **CH+ / CH−** αλλάζουν κανάλι και τα **αριθμητικά πλήκτρα** πηγαίνουν κατευθείαν σε κανάλι.
 
 ## Προβλήματα
 
@@ -104,6 +106,9 @@ app.py              Το πρόγραμμα (Tkinter): αποστολή, ADB, κ
 ui_widgets.py       Τα στοιχεία του κύριου παραθύρου (σκούρο θέμα, οθόνες TV)
 media_server.py     Σερβίρει τοπικά αρχεία, proxy για links που θέλουν headers και τη live μετάδοση καρτέλας
 winintegration.py   Εκκίνηση με τα Windows και το μενού δεξιού κλικ
+channels.py         Η λίστα καναλιών (αποθήκευση, εισαγωγή/εξαγωγή M3U)
+channels_ui.py      Το παράθυρο «Κανάλια»
+subsync.py          Συγχρονισμός υποτίτλων από τον ήχο της ταινίας
 i18n.py             Κείμενα του προγράμματος (Ελληνικά / Αγγλικά)
 extension/          Επέκταση Chrome/Edge (Manifest V3, κείμενα στο _locales/)
 android/            Ο TVmedia Player για Android TV (Kotlin, Media3/ExoPlayer)
@@ -138,7 +143,7 @@ copy app\build\outputs\apk\release\app-release.apk ..\apk\TVmediaPlayer.apk
 Με PyInstaller (`pip install pyinstaller`), αφού φτιάξεις το APK:
 
 ```
-python -m PyInstaller --noconfirm --onefile --windowed --name TVmedia --icon "%CD%\logo.ico" --add-data "%CD%\platform-tools;platform-tools" --add-data "%CD%\apk;apk" --collect-submodules zeroconf --collect-all tkinterdnd2 --collect-data certifi --hidden-import pystray._win32 --distpath build\pyi-dist --workpath build\pyi-work --specpath build app.py
+python -m PyInstaller --noconfirm --onefile --windowed --name TVmedia --icon "%CD%\logo.ico" --add-data "%CD%\platform-tools;platform-tools" --add-data "%CD%\apk;apk" --collect-submodules zeroconf --collect-all tkinterdnd2 --collect-data certifi --hidden-import pystray._win32 --hidden-import channels_ui --distpath build\pyi-dist --workpath build\pyi-work --specpath build app.py
 ```
 
 Το exe βγαίνει στο `build\pyi-dist\TVmedia.exe`. Φορτώνει τα εικονίδια και την επέκταση από τον φάκελο όπου βρίσκεται. Το adb και ο TVmedia Player είναι μέσα στο exe· το adb αντιγράφεται στο `%LOCALAPPDATA%\TVmedia\platform-tools` στην πρώτη εκκίνηση.
