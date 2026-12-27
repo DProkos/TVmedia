@@ -47,7 +47,7 @@ except Exception:  # χωρίς drag & drop αν λείπει η βιβλιοθ�
     TkinterDnD = None
 
 APP_NAME = "TVmedia"
-APP_VERSION = "1.8.3"
+APP_VERSION = "1.8.4"
 
 VLC_PACKAGE_ACTIVITY = "org.videolan.vlc/org.videolan.vlc.gui.video.VideoPlayerActivity"
 VLC_PACKAGE_NAME = "org.videolan.vlc"
@@ -57,7 +57,7 @@ VLC_PACKAGE_NAME = "org.videolan.vlc"
 # είναι μικρότερο από αυτό.
 PLAYER_PACKAGE = "com.dprokos.tvmedia"
 PLAYER_ACTIVITY = f"{PLAYER_PACKAGE}/.PlayerActivity"
-PLAYER_VERSION_CODE = 17
+PLAYER_VERSION_CODE = 18
 CHANNELS_MIN_PLAYER = 9  # από αυτή την έκδοση ο player δέχεται λίστα καναλιών
 LIBRARY_MIN_PLAYER = 10  # ... και τη βιβλιοθήκη του video club
 PLAYER_UPDATE_INTERVAL = 600  # δευτερόλεπτα ανάμεσα σε αυτόματες ενημερώσεις του player σε μία TV

@@ -185,7 +185,9 @@ object Updater {
                             session.fsync(out)
                         }
                     }
-                    val intent = Intent(ACTION_STATUS).setPackage(app.packageName)
+                    // Ρητά στον StatusReceiver: χωρίς intent-filter, ένα Intent μόνο με action + package
+                    // δεν παραδίδεται, και το «Εγκατάσταση;» του Android δεν άνοιγε ποτέ (1.8.1–1.8.3).
+                    val intent = Intent(app, StatusReceiver::class.java).setAction(ACTION_STATUS)
                         .putExtra(EXTRA_INTERACTIVE, interactive)
                     val flags = PendingIntent.FLAG_UPDATE_CURRENT or
                         (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
