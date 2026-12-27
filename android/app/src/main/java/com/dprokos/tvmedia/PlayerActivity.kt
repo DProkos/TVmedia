@@ -47,6 +47,7 @@ class PlayerActivity : Activity() {
     private lateinit var playerView: PlayerView
     private lateinit var messageView: TextView
     private lateinit var titleBar: View
+    private lateinit var subtitlesButton: TextView
     private lateinit var store: HistoryStore
     private val handler = Handler(Looper.getMainLooper())
 
@@ -69,6 +70,14 @@ class PlayerActivity : Activity() {
     private val digitsTask = Runnable { goToTypedChannel() }
     /** Ο υπότιτλος που μόλις στάλθηκε: ανοίγει αυτός, όποια γλώσσα κι αν είναι. */
     private var pendingSubtitle: String? = null
+    /** Αίτημα αυτόματου συγχρονισμού προς τον υπολογιστή (0 = κανένα)· τον παίρνει από το /status. */
+    private var resyncRequest = 0L
+    private val resyncTimeoutTask = Runnable {
+        if (resyncRequest != 0L) {
+            resyncRequest = 0L
+            showMessage(getString(R.string.resync_no_reply), autoHideMs = 6_000)
+        }
+    }
 
     private val saveProgressTask = object : Runnable {
         override fun run() {
@@ -91,8 +100,14 @@ class PlayerActivity : Activity() {
         playerView = findViewById(R.id.player_view)
         messageView = findViewById(R.id.message)
         titleBar = findViewById(R.id.title_bar)
+        subtitlesButton = findViewById(R.id.subtitles_button)
+        subtitlesButton.isSelected = true
+        subtitlesButton.setOnClickListener { showSubtitlesMenu() }
         playerView.setControllerVisibilityListener(
-            PlayerView.ControllerVisibilityListener { visibility -> titleBar.visibility = visibility }
+            PlayerView.ControllerVisibilityListener { visibility ->
+                titleBar.visibility = visibility
+                if (visibility != View.VISIBLE && subtitlesButton.hasFocus()) playerView.requestFocus()
+            }
         )
         playerView.requestFocus()
         current = java.lang.ref.WeakReference(this)
@@ -138,6 +153,7 @@ class PlayerActivity : Activity() {
         turnScreenOn()
         pendingSubtitle = null
         endSyncMode(save = false)
+        cancelResync()
         liveMirror = intent.getBooleanExtra(EXTRA_LIVE_MIRROR, false)
         val isChannel = intent.getIntExtra(EXTRA_CHANNEL, 0) > 0
         // Στη μετάδοση καρτέλας και στα κανάλια τα controls δεν χρειάζονται (εμφανίζονται με το OK)·
@@ -177,6 +193,8 @@ class PlayerActivity : Activity() {
             if (channelNumber > 0) "$channelNumber  ${entry.title}" else entry.title
         findViewById<TextView>(R.id.subtitle).text =
             if (channelNumber > 0) categoryLabel(channelCategory) else entry.host
+        // Το κουμπί υποτίτλων: όχι σε κανάλια και μετάδοση καρτέλας.
+        subtitlesButton.visibility = if (noHistory) View.GONE else View.VISIBLE
         if (channelNumber > 0) {
             showMessage(getString(R.string.channel_banner, channelNumber, entry.title), autoHideMs = 3_000)
         } else if (resumePositionMs > 0) {
@@ -301,7 +319,8 @@ class PlayerActivity : Activity() {
             prepare(p, updated)
         }
         val name = track.label ?: track.lang ?: ""
-        val replaced = replaceUrl.isNotEmpty() && req.subtitles.any { it.url == replaceUrl }
+        val replaced = (replaceUrl.isNotEmpty() && req.subtitles.any { it.url == replaceUrl }) || resyncRequest != 0L
+        cancelResync()
         showMessage(getString(if (replaced) R.string.subtitle_synced else R.string.subtitle_added, name), autoHideMs = 3_000)
         return true
     }
@@ -372,6 +391,91 @@ class PlayerActivity : Activity() {
         resumePlayWhenReady = p.playWhenReady
         store.updateSubtitleOffset(req.url, req.subtitleOffsetMs)
         prepare(p, req)
+    }
+
+    // ---------- Μενού υποτίτλων ----------
+    // Κουμπί «Υπότιτλοι» (πάνω δεξιά, μαζί με τα χειριστήρια) ή πλήκτρο Μενού.
+
+    private fun showSubtitlesMenu(): Boolean {
+        val p = player ?: return false
+        if (liveMirror || channelNumber > 0) return false
+        endSyncMode(save = true)
+        val disabled = C.TRACK_TYPE_TEXT in p.trackSelectionParameters.disabledTrackTypes
+        val items = arrayOf(
+            getString(R.string.resync_auto),
+            getString(R.string.resync_manual),
+            getString(if (disabled) R.string.subtitles_turn_on else R.string.subtitles_turn_off),
+        )
+        android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(R.string.subtitles_button)
+            .setItems(items) { _, which ->
+                val current = player ?: return@setItems
+                when (which) {
+                    0 -> requestResync()
+                    1 -> startSyncMode(current)
+                    2 -> toggleSubtitles(current)
+                }
+            }
+            .show()
+        return true
+    }
+
+    /** Ο εξωτερικός υπότιτλος που φαίνεται τώρα (ή αυτός που θα άνοιγε). */
+    private fun currentSubtitle(): SubtitleTrack? {
+        val list = request?.subtitles.orEmpty()
+        if (list.isEmpty()) return null
+        val p = player
+        if (p != null) {
+            for (group in p.currentTracks.groups) {
+                if (group.type != C.TRACK_TYPE_TEXT) continue
+                for (i in 0 until group.length) {
+                    if (!group.isTrackSelected(i)) continue
+                    val id = group.getTrackFormat(i).id ?: continue
+                    val index = Regex("tvmedia-sub-(\\d+)").find(id)?.groupValues?.get(1)?.toIntOrNull()
+                    if (index != null && index in list.indices) return list[index]
+                }
+            }
+        }
+        list.firstOrNull { it.url == pendingSubtitle }?.let { return it }
+        val tvLanguage = Locale.getDefault().language
+        return list.firstOrNull { it.lang == tvLanguage } ?: list.firstOrNull { it.lang == "el" } ?: list.first()
+    }
+
+    /** Αυτόματος συγχρονισμός με τον ήχο: τον κάνει το TVmedia του υπολογιστή (που έχει το αρχείο). */
+    private fun requestResync() {
+        val req = request ?: return
+        if (req.subtitles.isEmpty()) {
+            showMessage(getString(R.string.subtitles_none), autoHideMs = 3_000)
+            return
+        }
+        if (!req.url.contains("/media/")) {  // δεν είναι αρχείο του υπολογιστή
+            showMessage(getString(R.string.resync_not_local), autoHideMs = 5_000)
+            return
+        }
+        resyncRequest = System.currentTimeMillis()
+        playerView.hideController()
+        showMessage(getString(R.string.resync_running))
+        handler.removeCallbacks(resyncTimeoutTask)
+        handler.postDelayed(resyncTimeoutTask, RESYNC_TIMEOUT_MS)
+    }
+
+    private fun cancelResync() {
+        resyncRequest = 0L
+        handler.removeCallbacks(resyncTimeoutTask)
+    }
+
+    /** Απάντηση του υπολογιστή όταν ο συγχρονισμός δεν έγινε. */
+    private fun resyncFailed(code: String) {
+        if (resyncRequest == 0L) return
+        cancelResync()
+        val text = when (code) {
+            "not_local" -> R.string.resync_not_local
+            "no_ffmpeg" -> R.string.resync_no_ffmpeg
+            "no_subtitles" -> R.string.resync_no_subtitles
+            "unsure" -> R.string.resync_unsure
+            else -> R.string.resync_failed
+        }
+        showMessage(getString(text), autoHideMs = 6_000)
     }
 
     /** Κουμπί CC: ανάβει/σβήνει τους υπότιτλους. */
@@ -570,7 +674,7 @@ class PlayerActivity : Activity() {
                 in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> typeDigit(event.keyCode - KeyEvent.KEYCODE_0)
                 in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> typeDigit(event.keyCode - KeyEvent.KEYCODE_NUMPAD_0)
                 KeyEvent.KEYCODE_CAPTIONS -> p != null && toggleSubtitles(p)
-                KeyEvent.KEYCODE_MENU -> p != null && !liveMirror && startSyncMode(p)
+                KeyEvent.KEYCODE_MENU -> p != null && !liveMirror && showSubtitlesMenu()
                 // Σε κανάλι: ▲▼ (με κρυφά χειριστήρια) αλλάζουν κανάλι.
                 KeyEvent.KEYCODE_DPAD_UP -> !controllerVisible && (if (channelNumber > 0) zap(1) else
                     p != null && !liveMirror && request?.subtitles?.isNotEmpty() == true && startSyncMode(p))
@@ -715,6 +819,21 @@ class PlayerActivity : Activity() {
                 .put("duration", duration)
                 .put("live", activity.liveMirror || (player?.isCurrentMediaItemLive == true))
                 .put("mirror", activity.liveMirror)
+                .apply {
+                    activity.currentSubtitle()?.let { sub ->
+                        put("subtitle", sub.url)
+                        putOpt("subtitle_lang", sub.lang)
+                    }
+                    if (activity.resyncRequest != 0L) put("resync", activity.resyncRequest)
+                }
+        }
+
+        /** Μήνυμα από τον υπολογιστή για το αίτημα συγχρονισμού. Στο main thread. */
+        fun resyncResult(code: String): Boolean {
+            val activity = current?.get() ?: return false
+            if (activity.isFinishing) return false
+            activity.resyncFailed(code)
+            return true
         }
 
         /** Υπότιτλος από τον υπολογιστή για το βίντεο που παίζει. Στο main thread. */
@@ -761,6 +880,7 @@ class PlayerActivity : Activity() {
                 }
 
         private const val SAVE_INTERVAL_MS = 10_000L
+        private const val RESYNC_TIMEOUT_MS = 120_000L
         private const val SEEK_BACK_MS = 10_000L
         private const val SEEK_FORWARD_MS = 30_000L
         private const val MAX_NETWORK_RETRIES = 12

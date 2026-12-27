@@ -1,0 +1,287 @@
+package com.dprokos.tvmedia
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.graphics.Outline
+import android.view.KeyEvent
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewOutlineProvider
+import android.widget.ImageView
+import android.widget.TextView
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import java.util.Locale
+
+/**
+ * Η καρτέλα «Video club» της αρχικής οθόνης: πάνω τα στοιχεία της αφίσας που έχει την
+ * εστίαση (φόντο, τίτλος, περιγραφή), από κάτω σειρές με αφίσες (Συνέχισε, Πρόσφατα,
+ * Ταινίες, Σειρές, είδη).
+ */
+class LibraryTab(private val activity: Activity, root: View) {
+    private val rows: RecyclerView = root.findViewById(R.id.library_rows)
+    private val heroTitle: TextView = root.findViewById(R.id.hero_title)
+    private val heroMeta: TextView = root.findViewById(R.id.hero_meta)
+    private val heroOverview: TextView = root.findViewById(R.id.hero_overview)
+    private val heroBackdrop: ImageView = root.findViewById(R.id.hero_backdrop)
+    private val store = HistoryStore(activity)
+    private val rowsAdapter = RowsAdapter()
+    private val pool = RecyclerView.RecycledViewPool()
+    private var progress: Map<String, Float> = emptyMap()
+    private var pendingHero: Poster? = null
+    private val heroTask = Runnable { pendingHero?.let { showHero(it) } }
+
+    private class Row(val title: String, val posters: List<Poster>)
+
+    init {
+        rows.layoutManager = LinearLayoutManager(activity)
+        rows.adapter = rowsAdapter
+        rows.itemAnimator = null
+        pool.setMaxRecycledViews(0, 40)
+    }
+
+    val isEmpty get() = LibraryStore.get(activity).items.isEmpty()
+
+    fun render() {
+        val catalog = LibraryStore.get(activity)
+        val history = store.all()
+        progress = history.associate { it.url to (if (it.isFinished) 1f else it.progress) }
+        val list = mutableListOf<Row>()
+        // Συνέχισε: ό,τι της βιβλιοθήκης έμεινε στη μέση, πιο πρόσφατα πρώτα.
+        val resume = history.filter { it.resumePositionMs() > 0 }.mapNotNull { entry ->
+            catalog.byUrl(entry.url)?.let { if (it.isEpisode) Poster.Episode(it) else Poster.Movie(it) }
+        }
+        if (resume.isNotEmpty()) list += Row(activity.getString(R.string.home_title), resume)
+        val recent = catalog.recentlyAdded()
+        if (recent.size >= 4) list += Row(activity.getString(R.string.library_recent), recent)
+        if (catalog.movies.isNotEmpty()) list += Row(activity.getString(R.string.library_movies), catalog.movies.map { Poster.Movie(it) })
+        if (catalog.series.isNotEmpty()) list += Row(activity.getString(R.string.library_series), catalog.series.map { Poster.Show(it) })
+        catalog.genres().forEach { (genre, posters) -> list += Row(genre, posters) }
+        rowsAdapter.submit(list)
+        if (focusRow >= list.size) {
+            focusRow = 0
+            focusColumn = 0
+        }
+        (list.getOrNull(focusRow) ?: list.firstOrNull())?.posters?.getOrNull(focusColumn)?.let { showHero(it) }
+    }
+
+    /** Εστίαση στην αφίσα που είχε την εστίαση πριν (π.χ. μετά την αναπαραγωγή). */
+    fun focus(attempt: Int = 0) {
+        if (rowsAdapter.itemCount == 0) return
+        val row = focusRow.coerceIn(0, rowsAdapter.itemCount - 1)
+        if (attempt == 0) rows.scrollToPosition(row)
+        rows.postDelayed({
+            val holder = rows.findViewHolderForAdapterPosition(row) as? RowsAdapter.Holder
+            val list = holder?.list
+            if (list == null) {
+                if (attempt < 6) focus(attempt + 1)
+                return@postDelayed
+            }
+            val column = focusColumn.coerceIn(0, (list.adapter?.itemCount ?: 1) - 1)
+            list.scrollToPosition(column)
+            list.post { (list.findViewHolderForAdapterPosition(column)?.itemView ?: list.getChildAt(0))?.requestFocus() }
+        }, if (attempt == 0) 0L else 60L)
+    }
+
+    fun hasFocus() = rows.hasFocus()
+
+    // ---------- στοιχεία πάνω ----------
+
+    private fun showHero(poster: Poster) {
+        pendingHero = null
+        val res = activity.resources
+        val (title, backdrop, overview, meta) = when (poster) {
+            is Poster.Movie -> listOf(poster.item.title, poster.item.backdrop, poster.item.overview,
+                meta(poster.item.year, poster.item.rating, poster.item.genres, null))
+            is Poster.Episode -> listOf(poster.item.series, poster.item.backdrop, poster.item.overview,
+                listOf(poster.item.code, poster.item.episodeTitle).filter { it.isNotBlank() }.joinToString(" · "))
+            is Poster.Show -> {
+                val seasons = poster.series.seasons.size
+                val count = if (seasons == 1) activity.getString(R.string.library_one_season)
+                    else activity.getString(R.string.library_seasons, seasons)
+                listOf(poster.series.title, poster.series.backdrop, poster.series.overview,
+                    meta(poster.series.year, poster.series.rating, poster.series.genres, count))
+            }
+        }
+        heroTitle.text = title
+        heroMeta.text = meta
+        heroOverview.text = overview
+        if (heroBackdrop.tag != backdrop) {
+            heroBackdrop.animate().cancel()
+            heroBackdrop.alpha = 0f
+            val w = (620 * res.displayMetrics.density).toInt()
+            ImageLoader.load(heroBackdrop, backdrop, w, w * 9 / 16) { ok ->
+                if (ok) heroBackdrop.animate().alpha(1f).setDuration(250).start()
+            }
+        }
+    }
+
+    private fun meta(year: Int, rating: Double, genres: List<String>, extra: String?): String {
+        val parts = mutableListOf<String>()
+        if (year > 0) parts += year.toString()
+        if (rating > 0) parts += "★ " + String.format(Locale.getDefault(), "%.1f", rating)
+        extra?.let { parts += it }
+        parts += genres.take(3)
+        return parts.joinToString("  ·  ")
+    }
+
+    // ---------- ενέργειες ----------
+
+    private fun open(poster: Poster) {
+        when (poster) {
+            is Poster.Movie -> activity.startActivity(libraryPlayIntent(activity, poster.item))
+            is Poster.Episode -> activity.startActivity(libraryPlayIntent(activity, poster.item))
+            is Poster.Show -> activity.startActivity(
+                Intent(activity, SeriesActivity::class.java).putExtra(SeriesActivity.EXTRA_SERIES, poster.series.id)
+            )
+        }
+    }
+
+    private fun options(poster: Poster) {
+        val item = when (poster) {
+            is Poster.Movie -> poster.item
+            is Poster.Episode -> poster.item
+            is Poster.Show -> return open(poster)
+        }
+        val resume = store.find(item.url)?.resumePositionMs() ?: 0
+        val choices = mutableListOf<Pair<String, () -> Unit>>()
+        if (resume > 0) {
+            choices += activity.getString(R.string.option_resume, formatTime(resume)) to
+                { activity.startActivity(libraryPlayIntent(activity, item)) }
+            choices += activity.getString(R.string.option_start_over) to
+                { activity.startActivity(libraryPlayIntent(activity, item, startOver = true)) }
+        } else {
+            choices += activity.getString(R.string.option_play) to { activity.startActivity(libraryPlayIntent(activity, item)) }
+        }
+        AlertDialog.Builder(activity, R.style.Theme_TVmedia_Dialog)
+            .setTitle(item.playTitle)
+            .setItems(choices.map { it.first }.toTypedArray()) { _, which -> choices[which].second() }
+            .show()
+    }
+
+    // ---------- σειρές ----------
+
+    private inner class RowsAdapter : RecyclerView.Adapter<RowsAdapter.Holder>() {
+        private var items: List<Row> = emptyList()
+
+        fun submit(list: List<Row>) {
+            items = list
+            @Suppress("NotifyDataSetChanged")
+            notifyDataSetChanged()
+        }
+
+        override fun getItemCount() = items.size
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
+            Holder(LayoutInflater.from(parent.context).inflate(R.layout.item_library_row, parent, false))
+
+        override fun onBindViewHolder(holder: Holder, position: Int) = holder.bind(items[position], position)
+
+        inner class Holder(view: View) : RecyclerView.ViewHolder(view) {
+            private val title: TextView = view.findViewById(R.id.row_title)
+            val list: RecyclerView = view.findViewById(R.id.row_list)
+            private val posters = PostersAdapter()
+
+            init {
+                list.layoutManager = LinearLayoutManager(view.context, LinearLayoutManager.HORIZONTAL, false)
+                list.setRecycledViewPool(pool)
+                list.adapter = posters
+                list.itemAnimator = null
+            }
+
+            fun bind(row: Row, position: Int) {
+                title.text = row.title
+                posters.submit(row.posters, position)
+            }
+        }
+    }
+
+    private inner class PostersAdapter : RecyclerView.Adapter<PostersAdapter.Holder>() {
+        private var items: List<Poster> = emptyList()
+        private var rowIndex = 0
+
+        fun submit(list: List<Poster>, row: Int) {
+            items = list
+            rowIndex = row
+            @Suppress("NotifyDataSetChanged")
+            notifyDataSetChanged()
+        }
+
+        override fun getItemCount() = items.size
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
+            Holder(LayoutInflater.from(parent.context).inflate(R.layout.item_poster, parent, false))
+
+        override fun onBindViewHolder(holder: Holder, position: Int) = holder.bind(items[position])
+
+        inner class Holder(view: View) : RecyclerView.ViewHolder(view) {
+            private val image: ImageView = view.findViewById(R.id.poster_image)
+            private val title: TextView = view.findViewById(R.id.poster_title)
+            private val bar: View = view.findViewById(R.id.poster_progress)
+            private val ring: View = view.findViewById(R.id.poster_ring)
+
+            init {
+                view.outlineProvider = object : ViewOutlineProvider() {
+                    override fun getOutline(v: View, outline: Outline) =
+                        outline.setRoundRect(0, 0, v.width, v.height, 8 * v.resources.displayMetrics.density)
+                }
+                view.clipToOutline = true
+                view.setOnFocusChangeListener { v, hasFocus ->
+                    ring.visibility = if (hasFocus) View.VISIBLE else View.INVISIBLE
+                    val scale = if (hasFocus) 1.08f else 1f
+                    v.animate().scaleX(scale).scaleY(scale).setDuration(120).start()
+                    v.elevation = if (hasFocus) 8f else 0f
+                    if (hasFocus) {
+                        focusRow = rowIndex
+                        focusColumn = bindingAdapterPosition
+                        // Η σειρά με την εστίαση ανεβαίνει ολόκληρη στην κορυφή της λίστας.
+                        rows.findViewHolderForAdapterPosition(rowIndex)?.itemView?.let { row ->
+                            if (row.top != 0) rows.smoothScrollBy(0, row.top)
+                        }
+                        // Λίγο μετά, για να μην αλλάζει το φόντο σε κάθε αφίσα που περνάς γρήγορα.
+                        pendingHero = items.getOrNull(bindingAdapterPosition)
+                        heroTitle.removeCallbacks(heroTask)
+                        heroTitle.postDelayed(heroTask, 180)
+                    }
+                }
+                view.setOnClickListener { items.getOrNull(bindingAdapterPosition)?.let { open(it) } }
+                view.setOnLongClickListener {
+                    items.getOrNull(bindingAdapterPosition)?.let { options(it) }
+                    true
+                }
+                view.setOnKeyListener { _, keyCode, event ->
+                    if (keyCode == KeyEvent.KEYCODE_MENU && event.action == KeyEvent.ACTION_DOWN) {
+                        items.getOrNull(bindingAdapterPosition)?.let { options(it) }
+                        true
+                    } else {
+                        false
+                    }
+                }
+            }
+
+            fun bind(poster: Poster) {
+                val (name, url, playUrl) = when (poster) {
+                    is Poster.Movie -> Triple(poster.item.title, poster.item.poster, poster.item.url)
+                    is Poster.Episode -> Triple("${poster.item.series}\n${poster.item.code}",
+                        poster.item.poster, poster.item.url)
+                    is Poster.Show -> Triple(poster.series.title, poster.series.poster, null)
+                }
+                title.text = name
+                val density = itemView.resources.displayMetrics.density
+                ImageLoader.load(image, url, (112 * density).toInt(), (168 * density).toInt()) { ok ->
+                    title.visibility = if (ok) View.INVISIBLE else View.VISIBLE
+                }
+                val done = playUrl?.let { progress[it] } ?: 0f
+                bar.layoutParams = bar.layoutParams.apply { width = ((112 * density) * done).toInt() }
+                bar.visibility = if (done > 0f) View.VISIBLE else View.GONE
+            }
+        }
+    }
+
+    companion object {
+        private var focusRow = 0
+        private var focusColumn = 0
+    }
+}

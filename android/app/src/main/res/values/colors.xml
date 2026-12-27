@@ -7,5 +7,6 @@
     <color name="accent">#2196F3</color>
     <color name="text">#E8EEF2</color>
     <color name="text_muted">#9DB4C0</color>
+    <color name="accent_light">#8CC8F8</color>
     <color name="message_bg">#E6101A23</color>
 </resources>

@@ -54,6 +54,12 @@
             </intent-filter>
         </activity>
 
+        <!-- Σειρά του video club: σεζόν και επεισόδια -->
+        <activity
+            android:name=".SeriesActivity"
+            android:exported="false"
+            android:screenOrientation="landscape" />
+
         <!-- Δέκτης στο τοπικό δίκτυο: το TVmedia του υπολογιστή στέλνει βίντεο χωρίς ADB. -->
         <service
             android:name=".ReceiverService"

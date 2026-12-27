@@ -1,0 +1,336 @@
+"""Παράθυρο «Video club»: φάκελοι, κλειδί TMDB, σάρωση και διόρθωση αντιστοιχίσεων."""
+
+import os
+import threading
+import tkinter as tk
+import webbrowser
+from tkinter import filedialog, messagebox, ttk
+
+import library
+import ui_widgets as ui
+from channels_ui import _center, _entry, _set_icon, setup_tree_style
+from i18n import t
+
+TMDB_KEY_URL = "https://www.themoviedb.org/settings/api"
+
+
+class LibraryWindow:
+    def __init__(self, root, get_config, set_config, on_scan, language: str, icon: str | None = None,
+                 enable_clipboard=None):
+        """get_config() -> dict, set_config(**values), on_scan(force: bool): ζητά σάρωση από το app
+        (το app καλεί μετά show_library/set_status)."""
+        self.get_config = get_config
+        self.set_config = set_config
+        self.on_scan = on_scan
+        self.language = language
+        self.icon = icon
+        self.enable_clipboard = enable_clipboard
+        self.items: list[dict] = []
+
+        self.win = tk.Toplevel(root)
+        self.win.title(t("lib_window_title"))
+        self.win.configure(bg=ui.BG)
+        self.win.geometry("980x620")
+        self.win.minsize(800, 480)
+        _set_icon(self.win, icon)
+        self._build()
+        self.show_library(library.load())
+
+    def _build(self):
+        top = tk.Frame(self.win, bg=ui.BG)
+        top.pack(fill="x", padx=16, pady=(14, 10))
+        tk.Label(top, text=t("lib_window_title"), bg=ui.BG, fg=ui.TEXT, font=ui.FONT_TITLE).pack(side="left")
+        self.scan_btn = ui.FlatButton(top, t("lib_scan"), lambda: self.on_scan(False), kind="primary")
+        self.scan_btn.pack(side="right")
+        ui.FlatButton(top, t("lib_rescan"), self._rescan_all, kind="ghost").pack(side="right", padx=(0, 6))
+
+        # ρυθμίσεις: κλειδί TMDB + φάκελοι
+        settings = tk.Frame(self.win, bg=ui.SURFACE, padx=12, pady=10)
+        settings.pack(fill="x", padx=16)
+        tk.Label(settings, text=t("lib_key_label"), bg=ui.SURFACE, fg=ui.MUTED, font=ui.FONT_SMALL,
+                 anchor="w").grid(row=0, column=0, sticky="w")
+        key_row = tk.Frame(settings, bg=ui.SURFACE)
+        key_row.grid(row=1, column=0, sticky="ew", pady=(3, 8))
+        self.key_var = tk.StringVar(value=self.get_config().get("tmdb_key", ""))
+        key_entry = _entry(key_row, self.key_var, self.enable_clipboard)
+        key_entry.pack(side="left", fill="x", expand=True, ipady=4)
+        ui.FlatButton(key_row, t("lib_key_save"), self._save_key).pack(side="left", padx=(6, 0))
+        ui.FlatButton(key_row, t("lib_key_get"), lambda: webbrowser.open(TMDB_KEY_URL),
+                      kind="ghost").pack(side="left", padx=(6, 0))
+
+        tk.Label(settings, text=t("lib_folders_label"), bg=ui.SURFACE, fg=ui.MUTED, font=ui.FONT_SMALL,
+                 anchor="w").grid(row=2, column=0, sticky="w")
+        folder_row = tk.Frame(settings, bg=ui.SURFACE)
+        folder_row.grid(row=3, column=0, sticky="ew", pady=(3, 0))
+        self.folder_list = tk.Listbox(folder_row, height=3, bg=ui.BG, fg=ui.TEXT, selectbackground=ui.ACCENT,
+                                      relief="flat", highlightthickness=0, font=ui.FONT, activestyle="none")
+        self.folder_list.pack(side="left", fill="x", expand=True)
+        buttons = tk.Frame(folder_row, bg=ui.SURFACE)
+        buttons.pack(side="left", padx=(6, 0), fill="y")
+        ui.FlatButton(buttons, t("lib_add_folder"), self._add_folder).pack(fill="x")
+        ui.FlatButton(buttons, t("lib_remove_folder"), self._remove_folder).pack(fill="x", pady=(4, 0))
+        settings.columnconfigure(0, weight=1)
+        self._show_folders()
+
+        # βιβλιοθήκη
+        body = tk.Frame(self.win, bg=ui.SURFACE, padx=10, pady=10)
+        body.pack(fill="both", expand=True, padx=16, pady=(10, 0))
+        head = tk.Frame(body, bg=ui.SURFACE)
+        head.pack(fill="x")
+        self.count_label = tk.Label(head, bg=ui.SURFACE, fg=ui.MUTED, font=ui.FONT_SMALL, anchor="w")
+        self.count_label.pack(side="left")
+        ui.FlatButton(head, t("lib_fix"), self._fix_match, kind="ghost", font=ui.FONT_SMALL,
+                      padx=8, pady=2).pack(side="right")
+        self.only_unmatched = tk.BooleanVar(value=False)
+        tk.Checkbutton(head, text=t("lib_only_unmatched"), variable=self.only_unmatched, command=self._fill,
+                       bg=ui.SURFACE, fg=ui.MUTED, selectcolor=ui.BG, activebackground=ui.SURFACE,
+                       activeforeground=ui.TEXT, font=ui.FONT_SMALL).pack(side="right", padx=(0, 8))
+
+        frame = tk.Frame(body, bg=ui.SURFACE)
+        frame.pack(fill="both", expand=True, pady=(6, 0))
+        columns = ("ok", "title", "year", "kind", "file")
+        self.tree = ttk.Treeview(frame, columns=columns, show="headings", style="Ch.Treeview", selectmode="browse")
+        for column, title, width, stretch in (("ok", "", 30, False), ("title", t("lib_col_title"), 300, True),
+                                              ("year", t("lib_col_year"), 60, False),
+                                              ("kind", t("lib_col_kind"), 110, False),
+                                              ("file", t("lib_col_file"), 300, True)):
+            self.tree.heading(column, text=title, anchor="w")
+            self.tree.column(column, width=width, stretch=stretch, anchor="w")
+        scroll = ttk.Scrollbar(frame, orient="vertical", command=self.tree.yview, style="Ch.Vertical.TScrollbar")
+        self.tree.configure(yscrollcommand=scroll.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="left", fill="y")
+        self.tree.bind("<Double-Button-1>", lambda e: self._fix_match())
+
+        bottom = tk.Frame(self.win, bg=ui.BG)
+        bottom.pack(fill="x", padx=16, pady=(8, 10))
+        self.status = tk.Label(bottom, bg=ui.BG, fg=ui.MUTED, font=ui.FONT_SMALL, anchor="w")
+        self.status.pack(side="left", fill="x", expand=True)
+        tk.Label(bottom, text="This product uses the TMDB API but is not endorsed or certified by TMDB.",
+                 bg=ui.BG, fg=ui.DIM, font=ui.FONT_SMALL).pack(side="right")
+
+        setup_tree_style(self.win)
+
+    # ---------- ρυθμίσεις ----------
+
+    def _save_key(self):
+        key = self.key_var.get().strip()
+        self.set_status(t("lib_key_checking"))
+
+        def work():
+            try:
+                ok = library.Tmdb(key, self.language).check() if key else True
+                error = None
+            except library.TmdbError as exc:
+                ok, error = False, str(exc)
+
+            def done():
+                if not self.win.winfo_exists():
+                    return
+                if ok:
+                    self.set_config(tmdb_key=key)
+                    self.set_status(t("lib_key_ok") if key else "")
+                    self.on_scan(False)
+                else:
+                    self.set_status(t("lib_key_bad") if error == "invalid_key" else t("lib_tmdb_error", error=error))
+
+            self.win.after(0, done)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _folders(self) -> list[str]:
+        return list(self.get_config().get("library_folders", []))
+
+    def _show_folders(self):
+        self.folder_list.delete(0, "end")
+        folders = self._folders()
+        for folder in folders:
+            self.folder_list.insert("end", folder)
+        if not folders:
+            self.folder_list.insert("end", t("lib_no_folders"))
+
+    def _add_folder(self):
+        folder = filedialog.askdirectory(parent=self.win, title=t("lib_add_folder"))
+        if not folder:
+            return
+        folder = os.path.normpath(folder)
+        folders = self._folders()
+        if folder not in folders:
+            folders.append(folder)
+            self.set_config(library_folders=folders)
+            self._show_folders()
+            self.on_scan(False)
+
+    def _remove_folder(self):
+        selection = self.folder_list.curselection()
+        folders = self._folders()
+        if not selection or selection[0] >= len(folders):
+            return
+        del folders[selection[0]]
+        self.set_config(library_folders=folders)
+        self._show_folders()
+        self.on_scan(False)
+
+    def _rescan_all(self):
+        if messagebox.askyesno(t("lib_window_title"), t("lib_rescan_q"), parent=self.win):
+            self.on_scan(True)
+
+    # ---------- εμφάνιση ----------
+
+    def set_status(self, text: str):
+        if self.win.winfo_exists():
+            self.status.configure(text=text)
+
+    def set_scanning(self, scanning: bool):
+        if self.win.winfo_exists():
+            self.scan_btn.state(["disabled"] if scanning else ["!disabled"])
+
+    def show_library(self, data: dict):
+        if not self.win.winfo_exists():
+            return
+        self.items = sorted(data.get("items", {}).values(),
+                            key=lambda i: (i.get("series") or i.get("title") or "").casefold() +
+                            f"{i.get('season', 0):03d}{i.get('episode', 0):04d}")
+        self._fill()
+
+    def _fill(self):
+        self.tree.delete(*self.tree.get_children())
+        movies = sum(1 for i in self.items if i["type"] == "movie")
+        series = len({i.get("series_id") for i in self.items if i["type"] == "episode"})
+        unmatched = sum(1 for i in self.items if not i.get("matched"))
+        self.count_label.configure(text=t("lib_count", movies=movies, series=series,
+                                          episodes=len(self.items) - movies, unmatched=unmatched))
+        for item in self.items:
+            if self.only_unmatched.get() and item.get("matched"):
+                continue
+            if item["type"] == "episode":
+                kind = f"S{item['season']:02d}E{item['episode']:02d}"
+                title = f"{item.get('series', item['title'])}" + (f" · {item['episode_title']}"
+                                                                  if item.get("episode_title") else "")
+            else:
+                kind, title = t("lib_movie"), item["title"]
+            self.tree.insert("", "end", iid=item["path"], values=(
+                "✓" if item.get("matched") else "?", title, item.get("year") or "", kind,
+                os.path.basename(item["path"])))
+
+    # ---------- διόρθωση αντιστοίχισης ----------
+
+    def _fix_match(self):
+        selection = self.tree.selection()
+        key = self.get_config().get("tmdb_key", "")
+        if not selection:
+            return
+        if not key:
+            messagebox.showinfo(t("lib_window_title"), t("lib_need_key"), parent=self.win)
+            return
+        path = selection[0]
+        parsed = library.parse_filename(path)
+        MatchDialog(self.win, path, parsed, key, self.language, self.icon, self.enable_clipboard,
+                    on_done=lambda data: (self.show_library(data), self.on_scan(False)))
+
+
+class MatchDialog:
+    """Ψάχνεις στο TMDB και διαλέγεις τη σωστή ταινία ή σειρά για ένα αρχείο."""
+
+    def __init__(self, parent, path, parsed, key, language, icon, enable_clipboard, on_done):
+        self.path, self.key, self.language, self.on_done = path, key, language, on_done
+        self.results: list[dict] = []
+        win = self.win = tk.Toplevel(parent)
+        win.title(t("lib_fix_title"))
+        win.configure(bg=ui.BG, padx=16, pady=12)
+        win.transient(parent)
+        _set_icon(win, icon)
+        tk.Label(win, text=os.path.basename(path), bg=ui.BG, fg=ui.MUTED, font=ui.FONT_SMALL,
+                 anchor="w").grid(row=0, column=0, columnspan=3, sticky="w")
+        self.query = tk.StringVar(value=parsed["title"] + (f" {parsed['year']}" if parsed.get("year") else ""))
+        entry = _entry(win, self.query, enable_clipboard, width=44)
+        entry.grid(row=1, column=0, sticky="ew", ipady=4, pady=(6, 0))
+        self.kind = tk.StringVar(value="tv" if parsed["type"] == "episode" else "movie")
+        kinds = tk.Frame(win, bg=ui.BG)
+        kinds.grid(row=1, column=1, padx=(8, 0), pady=(6, 0))
+        for value, label in (("movie", t("lib_movie")), ("tv", t("lib_series"))):
+            tk.Radiobutton(kinds, text=label, value=value, variable=self.kind, bg=ui.BG, fg=ui.TEXT,
+                           selectcolor=ui.SURFACE, activebackground=ui.BG, activeforeground=ui.TEXT,
+                           font=ui.FONT).pack(side="left")
+        ui.FlatButton(win, t("lib_search"), self.search, kind="primary").grid(row=1, column=2, padx=(8, 0),
+                                                                             pady=(6, 0), sticky="ns")
+        self.listbox = tk.Listbox(win, height=10, bg=ui.SURFACE, fg=ui.TEXT, selectbackground=ui.ACCENT,
+                                  relief="flat", highlightthickness=0, font=ui.FONT, activestyle="none")
+        self.listbox.grid(row=2, column=0, columnspan=3, sticky="nsew", pady=(10, 0))
+        self.listbox.bind("<Double-Button-1>", lambda e: self.choose())
+        self.info = tk.Label(win, bg=ui.BG, fg=ui.MUTED, font=ui.FONT_SMALL, anchor="w")
+        self.info.grid(row=3, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        buttons = tk.Frame(win, bg=ui.BG)
+        buttons.grid(row=4, column=0, columnspan=3, sticky="e", pady=(10, 0))
+        ui.FlatButton(buttons, t("cancel"), win.destroy).pack(side="right")
+        ui.FlatButton(buttons, t("lib_choose"), self.choose, kind="primary").pack(side="right", padx=(0, 8))
+        win.columnconfigure(0, weight=1)
+        win.bind("<Return>", lambda e: self.search())
+        win.bind("<Escape>", lambda e: win.destroy())
+        _center(win, parent)
+        entry.focus_set()
+        win.grab_set()
+        self.search()
+
+    def search(self):
+        text = self.query.get().strip()
+        if not text:
+            return
+        import re
+        year_match = re.search(r"\b(19|20)\d{2}$", text)
+        year = int(year_match.group(0)) if year_match else None
+        title = text[:year_match.start()].strip() if year_match and year_match.start() > 0 else text
+        kind = self.kind.get()
+        self.info.configure(text=t("lib_searching"))
+
+        def work():
+            try:
+                results = library.Tmdb(self.key, self.language).search(kind, title, year)
+                error = None
+            except library.TmdbError as exc:
+                results, error = [], str(exc)
+            self.win.after(0, lambda: self._show(results, kind, error))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show(self, results, kind, error):
+        if not self.win.winfo_exists():
+            return
+        self.results = results[:20]
+        self.result_kind = kind
+        self.listbox.delete(0, "end")
+        for r in self.results:
+            date = r.get("release_date") or r.get("first_air_date") or ""
+            name = r.get("title") or r.get("name") or "?"
+            original = r.get("original_title") or r.get("original_name") or ""
+            extra = f" · {original}" if original and original != name else ""
+            self.listbox.insert("end", f"{name} ({date[:4] or '—'}){extra}")
+        if self.results:
+            self.listbox.selection_set(0)
+        self.info.configure(text=t("lib_tmdb_error", error=error) if error else
+                            (t("lib_no_results") if not self.results else t("lib_pick_hint")))
+
+    def choose(self):
+        selection = self.listbox.curselection()
+        if not selection:
+            return
+        chosen = self.results[selection[0]]
+        self.info.configure(text=t("lib_saving"))
+
+        def work():
+            try:
+                data = library.rematch(self.path, self.result_kind, chosen["id"], self.key, self.language)
+            except Exception as exc:  # TmdbError, δίκτυο, αρχείο…
+                message = str(exc) or type(exc).__name__  # το exc δεν υπάρχει πια όταν τρέξει το after
+                self.win.after(0, lambda: self.win.winfo_exists() and
+                               self.info.configure(text=t("lib_tmdb_error", error=message)))
+                return
+
+            def done():
+                self.on_done(data)
+                if self.win.winfo_exists():
+                    self.win.destroy()
+
+            self.win.after(0, done)
+
+        threading.Thread(target=work, daemon=True).start()

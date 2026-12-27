@@ -19,8 +19,9 @@ The app, the TV player, the extension and the installer are available in **Engli
 - **Play on TV**: video links, local files (drag & drop, or right-click → *Play to TV (TVmedia)*), or links from the extension.
 - **Your TVs at a glance**: each TV is drawn as a small screen with what it's playing, the progress, and pause/stop buttons.
 - **Subtitles**: the extension finds the page's subtitles and sends them with the video; a local video takes the subtitle files next to it (`Movie.srt`, `Movie.el.srt`). You can also add subtitles to a video that's already playing: right-click a subtitle file → *Subtitles to TV (TVmedia)*, or **To TV** in the extension.
-- **Subtitle sync**: for videos played from your PC, TVmedia listens to the movie's audio and fixes subtitles that are early, late or made for a different frame rate (needs [ffmpeg](https://ffmpeg.org): `winget install ffmpeg`). On the TV, **Menu** opens manual sync.
-- **Channels**: build your own channel list on the PC (*📺 Channels*): categories, favorites, logos, order, M3U import/export and a dead-link check. It goes to every TV by itself, and the TV keeps it, so channels play even when the PC is off.
+- **Subtitle sync**: for videos played from your PC, TVmedia listens to the movie's audio and fixes subtitles that are early, late or made for a different frame rate (needs [ffmpeg](https://ffmpeg.org): `winget install ffmpeg`). On the TV, the **Subtitles** button (or **Menu**) syncs them again with the audio whenever you want, or lets you sync them by hand.
+- **Video club**: pick the folders with your movies and series (*🎬 Video club*) and TVmedia shows them on the TV like a streaming service: posters, backdrops, descriptions, ratings and genres from [TMDB](https://www.themoviedb.org) (needs a free TMDB key), rows for Continue watching, Recently added, Movies, Series and genres, and a season/episode screen for series. Subtitles next to the files come along and are synced with the audio. The PC needs to be on to play them.
+- **Channels**: build your own channel list on the PC (*📺 Channels*): categories, favorites, logos, order, M3U import/export (into the list's own categories, or all into one category, existing or new) and a check that finds channels that don't play and moves them to an *Offline* category. Copy, cut, paste, select all and delete work with the keyboard (Ctrl+C/X/V/A, Delete) and right-click. It goes to every TV by itself, and the TV keeps it, so channels play even when the PC is off.
 - **Tab casting**: when a site has no direct link, the extension captures the tab (picture and sound) and shows it on the TV with a delay of a couple of seconds.
 - **Works without ADB**: once TVmedia Player is on the TV, the app sends straight to it over your network.
 - **Wakes the TV** from standby (over ADB, and with Wake-on-LAN where the TV supports it).
@@ -78,8 +79,9 @@ TVmedia must be running for the extension to work. The extension only talks to `
 ### TVmedia Player on the TV
 
 - The home screen lists recent videos. **OK** plays, **long-press OK** or **Menu** gives *Continue from…*, *Start over* and *Remove*.
-- While playing: **◀** back 10 s, **▶** forward 30 s, **OK** pause, **Back** shows or hides the controls, **CC** turns subtitles on or off, **Menu** (or **▲**) opens subtitle sync: **◀ ▶** move them 0.25 s earlier or later, **▲ ▼** 1 s, **OK** done.
+- While playing: **◀** back 10 s, **▶** forward 30 s, **OK** pause, **Back** shows or hides the controls, **CC** turns subtitles on or off. The **Subtitles** button at the top right (shown with the controls) or **Menu** opens: *Sync automatically with the audio* (done by TVmedia on the PC, for videos played from it), *Sync manually* and subtitles on/off. In manual sync (also **▲** with the controls hidden), **◀ ▶** move them 0.25 s earlier or later, **▲ ▼** 1 s, **OK** done.
 - Subtitles in the TV's language turn on by themselves. The subtitles button in the controls switches language.
+- **Video club** tab: move through the rows; the top shows the selected title. **OK** plays (continues where you stopped), **Menu** or **long-press OK** gives *Start over*. A series opens its seasons and episodes.
 - **Channels** tab: categories on the left, channels on the right. While watching a channel, **▲ ▼** or **CH+ / CH−** change channel and the **number keys** jump straight to one.
 
 ## Troubleshooting
@@ -108,6 +110,8 @@ media_server.py     Serves local files, a proxy for links that need headers, and
 winintegration.py   Start with Windows and the right-click menu
 channels.py         The channel list (storage, M3U import/export)
 channels_ui.py      The Channels window
+library.py          Video club: folder scan, file names, TMDB
+library_ui.py       The Video club window
 subsync.py          Subtitle sync from the movie's audio
 i18n.py             App texts (Greek / English)
 extension/          Chrome/Edge extension (Manifest V3, texts in _locales/)
@@ -143,7 +147,7 @@ When you change the player, raise `versionCode` in `android/app/build.gradle.kts
 With PyInstaller (`pip install pyinstaller`), after building the APK:
 
 ```
-python -m PyInstaller --noconfirm --onefile --windowed --name TVmedia --icon "%CD%\logo.ico" --add-data "%CD%\platform-tools;platform-tools" --add-data "%CD%\apk;apk" --collect-submodules zeroconf --collect-all tkinterdnd2 --collect-data certifi --hidden-import pystray._win32 --hidden-import channels_ui --distpath build\pyi-dist --workpath build\pyi-work --specpath build app.py
+python -m PyInstaller --noconfirm --onefile --windowed --name TVmedia --icon "%CD%\logo.ico" --add-data "%CD%\platform-tools;platform-tools" --add-data "%CD%\apk;apk" --collect-submodules zeroconf --collect-all tkinterdnd2 --collect-data certifi --hidden-import pystray._win32 --hidden-import channels_ui --hidden-import library_ui --distpath build\pyi-dist --workpath build\pyi-work --specpath build app.py
 ```
 
 The exe is written to `build\pyi-dist\TVmedia.exe`. It loads the icons and the extension from the folder it's in. adb and TVmedia Player are embedded in the exe; adb is copied to `%LOCALAPPDATA%\TVmedia\platform-tools` on first run.
@@ -163,6 +167,9 @@ For a new release, update `APP_VERSION` in both `app.py` and `installer.nsi`. Th
 Settings (e.g. TVs, language) are stored in `%APPDATA%\TVmedia\config.json`.
 
 ## Licenses
+
+This product uses the TMDB API but is not endorsed or certified by TMDB.
+
 
 `adb` is part of Google's Android SDK Platform-Tools; its licenses are in `platform-tools/NOTICE.txt`. TVmedia Player uses [AndroidX Media3](https://github.com/androidx/media) (Apache 2.0). VLC for Android, if you choose it, is downloaded from VideoLAN's official site.
 

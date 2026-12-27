@@ -58,6 +58,12 @@
             android:text="@string/home_title" />
 
         <TextView
+            android:id="@+id/tab_library"
+            style="@style/HomeTab"
+            android:layout_marginStart="8dp"
+            android:text="@string/tab_library" />
+
+        <TextView
             android:id="@+id/tab_channels"
             style="@style/HomeTab"
             android:layout_marginStart="8dp"
@@ -67,7 +73,122 @@
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1">
+        android:layout_weight="1"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+    <!-- Video club: φόντο + στοιχεία της επιλεγμένης ταινίας, από κάτω σειρές με αφίσες -->
+    <FrameLayout
+        android:id="@+id/library_section"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clipChildren="false"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/hero_backdrop"
+            android:cropToPadding="true"
+            android:layout_width="620dp"
+            android:layout_height="250dp"
+            android:layout_gravity="top|end"
+            android:layout_marginEnd="-48dp"
+            android:contentDescription="@null"
+            android:scaleType="centerCrop" />
+
+        <View
+            android:layout_width="620dp"
+            android:layout_height="250dp"
+            android:layout_gravity="top|end"
+            android:layout_marginEnd="-48dp"
+            android:background="@drawable/hero_scrim_start" />
+
+        <View
+            android:layout_width="620dp"
+            android:layout_height="250dp"
+            android:layout_gravity="top|end"
+            android:layout_marginEnd="-48dp"
+            android:background="@drawable/hero_scrim_bottom" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:layout_width="560dp"
+                android:layout_height="128dp"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/hero_title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:fontFamily="sans-serif-medium"
+                    android:maxLines="1"
+                    android:textColor="@color/text"
+                    android:textSize="28sp" />
+
+                <TextView
+                    android:id="@+id/hero_meta"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="@color/accent_light"
+                    android:textSize="15sp" />
+
+                <TextView
+                    android:id="@+id/hero_overview"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:ellipsize="end"
+                    android:lineSpacingMultiplier="1.15"
+                    android:maxLines="3"
+                    android:textColor="@color/text_muted"
+                    android:textSize="15sp" />
+            </LinearLayout>
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/library_rows"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_marginStart="-12dp"
+                android:layout_marginEnd="-48dp"
+                android:layout_weight="1"
+                android:clipToPadding="true"
+                android:scrollbars="none" />
+        </LinearLayout>
+    </FrameLayout>
+
+    <!-- Άδειο video club -->
+    <LinearLayout
+        android:id="@+id/library_empty"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:gravity="center_vertical"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-light"
+            android:text="@string/library_empty_title"
+            android:textColor="@color/text"
+            android:textSize="40sp" />
+
+        <TextView
+            android:layout_width="660dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:lineSpacingMultiplier="1.25"
+            android:text="@string/library_empty_body"
+            android:textColor="@color/text_muted"
+            android:textSize="21sp" />
+    </LinearLayout>
 
     <!-- Ιστορικό -->
     <LinearLayout

@@ -204,6 +204,7 @@ class MediaServer:
         self._remote: dict[str, dict] = {}
         self._live: dict[str, LiveStream] = {}
         self._texts: dict[str, tuple[bytes, str]] = {}
+        self._subfiles: dict[str, str] = {}  # σταθερά link υποτίτλων (video club) -> αρχείο
         self._lock = threading.Lock()
         handler = self._make_handler()
         try:
@@ -240,6 +241,19 @@ class MediaServer:
         except OSError:
             return None
         return self.publish_subtitle_text(text, os.path.basename(path), tv_host)
+
+    def publish_subtitle_file(self, path: str, tv_host: str) -> str | None:
+        """Υπότιτλος με σταθερό link (ίδιο αρχείο = ίδιο link, και μετά από επανεκκίνηση),
+        για τη βιβλιοθήκη του video club. Διαβάζεται (σε UTF-8) όταν τον ζητήσει η TV."""
+        ext = os.path.splitext(path)[1].lower()
+        if ext not in SUBTITLE_TYPES:
+            return None
+        key = ("sub:" + os.path.abspath(path).lower()).encode("utf-8")
+        digest = hmac.new(self._secret or b"tvmedia", key, hashlib.sha256).digest()
+        token = base64.urlsafe_b64encode(digest[:16]).decode().rstrip("=")
+        with self._lock:
+            self._subfiles[token] = os.path.abspath(path)
+        return f"http://{local_ip_for(tv_host)}:{self.port}/sub/{token}/{urllib.parse.quote(os.path.basename(path))}"
 
     def publish_subtitle_text(self, text: str, name: str, tv_host: str) -> str:
         """Υπότιτλοι από κείμενο (π.χ. από την επέκταση). Ο τύπος από την κατάληξη ή το περιεχόμενο."""
@@ -351,6 +365,16 @@ class MediaServer:
                 match = re.match(r"^/sub/([\w-]+)/", self.path)
                 with server._lock:
                     item = server._texts.get(match.group(1)) if match else None
+                    sub_path = server._subfiles.get(match.group(1)) if match and item is None else None
+                if item is None and sub_path:
+                    try:
+                        if os.path.getsize(sub_path) <= MAX_SUBTITLE:
+                            with open(sub_path, "rb") as f:
+                                ext = os.path.splitext(sub_path)[1].lower()
+                                item = (decode_subtitle(f.read()).encode("utf-8"),
+                                        SUBTITLE_TYPES[ext] + "; charset=utf-8")
+                    except OSError:
+                        item = None
                 if item is None:
                     self._send_empty(404)
                     return

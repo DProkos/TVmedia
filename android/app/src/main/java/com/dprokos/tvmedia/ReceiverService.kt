@@ -34,6 +34,9 @@ import kotlin.concurrent.thread
  *   POST /stop  → κλείνει την αναπαραγωγή
  *   POST /channels ← {"version", "categories": [...], "channels": [{"n", "name", "url", "category", "logo",
  *                  "fav", "user_agent", "referer"}]}: η λίστα καναλιών (την κρατάει η TV)
+ *   POST /library ← {"version", "items": [{"id", "type": "movie"|"episode", "title", "year", "overview", "poster",
+ *                  "backdrop", "rating", "genres", "added", "url", "subtitles", "series", "series_id", "season",
+ *                  "episode", "episode_title", "still"}]}: το video club (τα αρχεία είναι στον υπολογιστή)
  *   (στο /play, "channel": n = ο αριθμός του καναλιού, για αλλαγή καναλιού με το τηλεχειριστήριο)
  *
  * Δέχεται μόνο συνδέσεις από το τοπικό δίκτυο. Τρέχει ως foreground service ώστε
@@ -119,7 +122,7 @@ class ReceiverService : Service() {
                         length = line.substringAfter(":").trim().toIntOrNull() ?: 0
                     }
                 }
-                val limit = if (path == "/channels") MAX_CHANNELS_BODY else MAX_BODY
+                val limit = if (path == "/channels" || path == "/library") MAX_CHANNELS_BODY else MAX_BODY
                 if (length !in 0..limit) return reply(client.getOutputStream(), 413, error("too large"))
                 val body = ByteArray(length)
                 var read = 0
@@ -147,9 +150,19 @@ class ReceiverService : Service() {
                         val ok = track != null && onMain { PlayerActivity.addSubtitle(track, replace) } == true
                         reply(out, if (ok) 200 else 409, if (ok) JSONObject().put("ok", true) else error("not playing"))
                     }
+                    method == "POST" && path == "/resync" -> {
+                        val code = runCatching { JSONObject(String(body, Charsets.UTF_8)).optString("error") }
+                            .getOrDefault("")
+                        val ok = onMain { PlayerActivity.resyncResult(code) } == true
+                        reply(out, if (ok) 200 else 409, JSONObject().put("ok", ok))
+                    }
                     method == "POST" && path == "/channels" -> {
                         val ok = ChannelStore.save(applicationContext, String(body, Charsets.UTF_8))
                         reply(out, if (ok) 200 else 400, if (ok) JSONObject().put("ok", true) else error("bad list"))
+                    }
+                    method == "POST" && path == "/library" -> {
+                        val ok = LibraryStore.save(applicationContext, String(body, Charsets.UTF_8))
+                        reply(out, if (ok) 200 else 400, if (ok) JSONObject().put("ok", true) else error("bad library"))
                     }
                     method == "POST" && path == "/stop" -> {
                         main.post { PlayerActivity.stopCurrent() }
@@ -186,6 +199,7 @@ class ReceiverService : Service() {
             .put("name", deviceName())
             .put("version", version)
             .put("channels", ChannelStore.get(applicationContext).version)
+            .put("library", LibraryStore.get(applicationContext).version)
             // Χωρίς αυτήν (Android 10+) ο player δεν ανοίγει μόνος του από το παρασκήνιο.
             .put("overlay", Build.VERSION.SDK_INT < 29 || android.provider.Settings.canDrawOverlays(this))
     }

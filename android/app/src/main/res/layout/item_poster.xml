@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Αφίσα ταινίας/σειράς. Χωρίς αφίσα: ο τίτλος. Κάτω: πόσο έχεις δει. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="112dp"
+    android:layout_height="168dp"
+    android:layout_margin="7dp"
+    android:background="@drawable/poster_bg"
+    android:focusable="true">
+
+    <TextView
+        android:id="@+id/poster_title"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:ellipsize="end"
+        android:gravity="center"
+        android:maxLines="5"
+        android:padding="10dp"
+        android:textColor="@color/text_muted"
+        android:textSize="15sp" />
+
+    <ImageView
+        android:id="@+id/poster_image"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@null"
+        android:scaleType="centerCrop" />
+
+    <View
+        android:id="@+id/poster_progress"
+        android:layout_width="0dp"
+        android:layout_height="4dp"
+        android:layout_gravity="bottom|start"
+        android:background="@color/accent" />
+
+    <View
+        android:id="@+id/poster_ring"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/poster_ring"
+        android:visibility="invisible" />
+</FrameLayout>

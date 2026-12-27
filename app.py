@@ -32,6 +32,7 @@ import pystray
 from PIL import Image
 
 import channels
+import library
 import subsync
 import winintegration
 from i18n import LANGUAGES, get_language, set_language, system_language, t
@@ -44,7 +45,7 @@ except Exception:  # χωρίς drag & drop αν λείπει η βιβλιοθ�
     TkinterDnD = None
 
 APP_NAME = "TVmedia"
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.6.0"
 
 VLC_PACKAGE_ACTIVITY = "org.videolan.vlc/org.videolan.vlc.gui.video.VideoPlayerActivity"
 VLC_PACKAGE_NAME = "org.videolan.vlc"
@@ -54,8 +55,10 @@ VLC_PACKAGE_NAME = "org.videolan.vlc"
 # είναι μικρότερο από αυτό.
 PLAYER_PACKAGE = "com.dprokos.tvmedia"
 PLAYER_ACTIVITY = f"{PLAYER_PACKAGE}/.PlayerActivity"
-PLAYER_VERSION_CODE = 9
+PLAYER_VERSION_CODE = 11
 CHANNELS_MIN_PLAYER = 9  # από αυτή την έκδοση ο player δέχεται λίστα καναλιών
+LIBRARY_MIN_PLAYER = 10  # ... και τη βιβλιοθήκη του video club
+LIBRARY_RESCAN_MS = 30 * 60 * 1000
 DEFAULT_ADB_PORT = 5555
 
 # Επίσημο, σταθερό mirror του VideoLAN που πάντα δείχνει στην τελευταία έκδοση
@@ -461,9 +464,21 @@ def direct_add_subtitle(host: str, url: str, lang: str | None, label: str | None
     return bool(reply.get("ok")), str(reply.get("error", "ok"))
 
 
+def direct_resync_error(host: str, code: str) -> bool:
+    """Λέει στην TV γιατί δεν έγινε ο αυτόματος συγχρονισμός που ζήτησε (το δείχνει στην οθόνη)."""
+    reply = _direct_request(host, "/resync", {"error": code}, timeout=5)
+    return bool(reply and reply.get("ok"))
+
+
 def direct_send_channels(host: str, payload: dict) -> bool:
     """Στέλνει όλη τη λίστα καναλιών στον TVmedia Player (την κρατάει η TV)."""
     reply = _direct_request(host, "/channels", payload, timeout=15)
+    return bool(reply and reply.get("ok"))
+
+
+def direct_send_library(host: str, payload: dict) -> bool:
+    """Στέλνει τη βιβλιοθήκη του video club στον TVmedia Player."""
+    reply = _direct_request(host, "/library", payload, timeout=20)
     return bool(reply and reply.get("ok"))
 
 
@@ -919,6 +934,19 @@ class CastApp:
         self._channels_payload = channels.payload(channels.load())
         self._channels_tried: dict[str, tuple[str, float]] = {}  # διεύθυνση -> (έκδοση λίστας, πότε)
         self._channels_lock = threading.Lock()
+        self.library_window = None
+        self._library_data = library.load()
+        self._library_scanning = False
+        self._library_tried: dict[str, tuple[str, float]] = {}
+        self._library_urls: dict[str, tuple[str, list]] = {}  # URL στην TV -> (αρχείο, υπότιτλοι)
+        self._library_lock = threading.Lock()
+        self._last_tv_url: dict[str, str] = {}
+        # Ο αρχικός υπότιτλος πίσω από κάθε link υποτίτλου που πήρε μια TV (για τον
+        # συγχρονισμό από την TV: γίνεται πάντα από τον αρχικό, όχι από διορθωμένο).
+        self._sub_sources: dict[str, dict] = {}
+        self._sub_lock = threading.Lock()
+        self._resync_seen: dict[str, object] = {}
+        self._autosync_started: dict[tuple, float] = {}
         self._stopping = threading.Event()
         self.cast_browser = None
         self.ui_queue: queue.Queue = queue.Queue()
@@ -945,6 +973,7 @@ class CastApp:
         self._sync_context_menu()
         self.refresh_devices()
         threading.Thread(target=self._poll_tvs, daemon=True).start()
+        self._schedule_library_scan(10_000)  # νέα αρχεία στους φακέλους του video club
 
         if start_hidden:
             self.hide_window()
@@ -1041,6 +1070,7 @@ class CastApp:
         menubar.add_command(label=t("menu_settings"), command=self.show_settings)
         tv_menu = tk.Menu(menubar, tearoff=0)
         tv_menu.add_command(label=t("menu_channels"), command=self.open_channels)
+        tv_menu.add_command(label=t("menu_library"), command=self.open_library)
         tv_menu.add_command(label=t("menu_install_player"), command=self.install_player)
         menubar.add_cascade(label=t("menu_tv"), menu=tv_menu)
         help_menu = tk.Menu(menubar, tearoff=0)
@@ -1086,7 +1116,14 @@ class CastApp:
         self._sync_context_menu()
 
     def show_about(self):
+        current = getattr(self, "about_window", None)
+        if current is not None and current.winfo_exists():
+            current.deiconify()
+            current.lift()
+            current.focus_force()
+            return
         dialog = tk.Toplevel(self.root)
+        self.about_window = dialog
         dialog.title(t("about_title", app=APP_NAME))
         dialog.resizable(False, False)
         dialog.transient(self.root)
@@ -1144,6 +1181,8 @@ class CastApp:
                                          font=ui.FONT)
         self.refresh_btn.pack(side="right")
         ui.FlatButton(header, t("channels_btn"), self.open_channels, kind="ghost",
+                      font=ui.FONT).pack(side="right", padx=(0, 6))
+        ui.FlatButton(header, t("library_btn"), self.open_library, kind="ghost",
                       font=ui.FONT).pack(side="right", padx=(0, 6))
 
         # ---------- τι θα παίξει ----------
@@ -1298,6 +1337,9 @@ class CastApp:
                     result = {"kind": "player", **status,
                               "adb": tv_port_reachable(address, timeout=0.6)}
                     self._sync_channels_to(address)
+                    self._sync_library_to(address)
+                    self._library_autosync(address, status)
+                    self._resync_request(address, status)
                 elif tv_alive_quick(address):
                     result = {"kind": "no_player"}
                 else:
@@ -1487,8 +1529,16 @@ class CastApp:
             self._log_detail(t("settings_error", error=exc))
 
     def show_settings(self):
+        # Ένα παράθυρο ρυθμίσεων τη φορά: αν είναι ήδη ανοιχτό, έρχεται μπροστά.
+        current = getattr(self, "settings_window", None)
+        if current is not None and current.winfo_exists():
+            current.deiconify()
+            current.lift()
+            current.focus_force()
+            return
         cfg = load_config()
         dialog = tk.Toplevel(self.root)
+        self.settings_window = dialog
         dialog.title(t("settings_title"))
         dialog.resizable(False, False)
         if not self.hidden:
@@ -2020,7 +2070,8 @@ class CastApp:
         import channels_ui
         self.channels_window = channels_ui.ChannelsWindow(self.root, on_change=self._channels_changed,
                                                           on_play=self._play_channel,
-                                                          icon=resource_path("logo.ico"))
+                                                          icon=resource_path("logo.ico"),
+                                                          enable_clipboard=self._enable_clipboard)
 
     def _channels_changed(self, data: dict):
         """Η λίστα άλλαξε: στέλνεται (λίγο μετά, για να μαζευτούν οι αλλαγές) σε όλες τις TV."""
@@ -2095,6 +2146,179 @@ class CastApp:
 
         threading.Thread(target=work, daemon=True).start()
 
+    # ---------- Video club ----------
+
+    def open_library(self):
+        window = self.library_window
+        if window is not None and window.win.winfo_exists():
+            window.win.deiconify()
+            window.win.lift()
+            window.win.focus_force()
+            return
+        import library_ui
+        self.library_window = library_ui.LibraryWindow(
+            self.root, get_config=load_config, set_config=update_config, on_scan=self.scan_library,
+            language=self._tmdb_language(), icon=resource_path("logo.ico"),
+            enable_clipboard=self._enable_clipboard)
+        if self._library_scanning:
+            self.library_window.set_scanning(True)
+
+    @staticmethod
+    def _tmdb_language() -> str:
+        return {"el": "el-GR", "en": "en-US"}.get(get_language(), "en-US")
+
+    def _schedule_library_scan(self, delay_ms: int):
+        def tick():
+            if load_config().get("library_folders"):
+                self.scan_library(False, quiet=True)
+            self._schedule_library_scan(LIBRARY_RESCAN_MS)
+        self.root.after(delay_ms, tick)
+
+    def scan_library(self, force: bool = False, quiet: bool = False):
+        """Σαρώνει τους φακέλους (στο παρασκήνιο) και στέλνει τη βιβλιοθήκη στις TV."""
+        if self._library_scanning:
+            return
+        cfg = load_config()
+        folders = [f for f in cfg.get("library_folders", []) if os.path.isdir(f)]
+        key = cfg.get("tmdb_key", "")
+        language = self._tmdb_language()
+        self._library_scanning = True
+        window = self.library_window
+        if window is not None:
+            window.set_scanning(True)
+            window.set_status(t("lib_scanning"))
+
+        def progress(done, total):
+            if not quiet or self.library_window is not None:
+                self.ui(self._library_status, t("lib_scan_progress", done=done, total=total))
+
+        def work():
+            error = None
+            try:
+                data = library.scan(folders, key, language, progress=progress, rebuild=force)
+            except library.TmdbError as exc:
+                data, error = library.load(), str(exc)
+            except Exception as exc:  # ο φάκελος χάθηκε κ.λπ.: κρατάμε την παλιά
+                data, error = library.load(), str(exc)
+            self.ui(self._library_scanned, data, error)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _library_status(self, text: str):
+        window = self.library_window
+        if window is not None:
+            window.set_status(text)
+
+    def _library_scanned(self, data: dict, error: str | None):
+        self._library_scanning = False
+        self._library_data = data
+        items = data.get("items", {})
+        window = self.library_window
+        if window is not None:
+            window.set_scanning(False)
+            window.show_library(data)
+            if error == "invalid_key":
+                window.set_status(t("lib_key_bad"))
+            elif error:
+                window.set_status(t("lib_tmdb_error", error=error))
+            else:
+                window.set_status(t("lib_scan_done", n=len(items)))
+        if error:
+            self._log_detail(t("lib_tmdb_error", error=error))
+        addresses = list(self.tiles)
+
+        def push():
+            sent = sum(1 for address in addresses if self._sync_library_to(address, force=True))
+            if sent:
+                self.ui(self._library_status, t("lib_scan_done", n=len(items)) + "  ·  " + t("ch_sent", n=sent))
+
+        threading.Thread(target=push, daemon=True).start()
+
+    def _library_payload(self, host: str) -> dict:
+        """Η βιβλιοθήκη όπως την παίρνει μια TV: τα αρχεία με σταθερά links από αυτόν τον υπολογιστή."""
+        media = self._media()
+        items = []
+        urls = {}
+        for item in self._library_data.get("items", {}).values():
+            path = item["path"]
+            if not os.path.isfile(path):
+                continue
+            url = media.publish(path, host)
+            subs = []
+            for sub_path in find_local_subtitles(path):
+                sub_url = media.publish_subtitle_file(sub_path, host)
+                if not sub_url:
+                    continue
+                stem = os.path.splitext(os.path.basename(sub_path))[0]
+                lang, label = subtitle_language(stem)
+                sub = {"url": sub_url, "label": label or stem}
+                if lang:
+                    sub["lang"] = lang
+                subs.append({**sub, "path": sub_path})
+                self._remember_sub(sub_url, subs[-1])
+            urls[url] = (path, subs)
+            entry = {k: item.get(k) for k in ("id", "type", "title", "year", "overview", "poster", "backdrop",
+                                               "rating", "genres", "added", "series", "series_id",
+                                               "series_overview", "season", "episode", "episode_title", "still")
+                     if item.get(k) not in (None, "", [])}
+            entry["url"] = url
+            if subs:
+                entry["subtitles"] = self._for_tv(subs)
+            items.append(entry)
+        with self._library_lock:
+            self._library_urls.update(urls)
+        body = {"items": items}
+        version = hashlib.sha1(json.dumps(body, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:12]
+        return {"version": version, **body}
+
+    def _sync_library_to(self, address: str, force: bool = False) -> bool:
+        """Thread: στέλνει τη βιβλιοθήκη στην TV αν δεν την έχει ήδη."""
+        if not self._library_data.get("items") and not force:
+            return False
+        host = host_of(address)
+        with self._library_lock:
+            tried = self._library_tried.get(address)
+            if not force and tried and time.time() - tried[1] < 300:
+                return False
+        payload = self._library_payload(host)
+        version = payload["version"]
+        with self._library_lock:
+            tried = self._library_tried.get(address)
+            if not force and tried and tried[0] == version and time.time() - tried[1] < 300:
+                return False
+            self._library_tried[address] = (version, time.time())
+        info = direct_player_info(host)
+        if not info or int(info.get("version") or 0) < LIBRARY_MIN_PLAYER:
+            return False
+        if info.get("library") == version:
+            return True
+        if not payload["items"] and not info.get("library"):
+            return True
+        ok = direct_send_library(host, payload)
+        if ok:
+            self.log(t("lib_sent_to", name=self._tv_name(address), n=len(payload["items"])))
+        return ok
+
+    def _library_autosync(self, address: str, status: dict):
+        """Thread: η TV ξεκίνησε μόνη της ταινία της βιβλιοθήκης: συγχρονίζει τους υπότιτλους
+        με τον ήχο (όπως όταν παίζει από τον υπολογιστή)."""
+        url = str(status.get("url") or "")
+        if status.get("state") not in ("playing", "buffering", "paused") or not url:
+            return
+        if self._last_tv_url.get(address) == url:
+            return
+        self._last_tv_url[address] = url
+        with self._library_lock:
+            entry = self._library_urls.get(url)
+        if not entry or not entry[1]:
+            return
+        host = host_of(address)
+        path, subs = entry
+        started = self._autosync_started.get((host, os.path.normcase(path)), 0)
+        if time.time() - started < 120:  # το Play έγινε από τον υπολογιστή: συγχρονίζεται ήδη
+            return
+        self._sync_sidecar_later(host, path, subs)
+
     def _playing_tv(self, target: str | None = None) -> str | None:
         """Η TV που παίζει τώρα βίντεο στον TVmedia Player: πρώτα αυτή που διάλεξε ο χρήστης,
         μετά η τελευταία που χρησιμοποιήθηκε, μετά οι υπόλοιπες."""
@@ -2125,9 +2349,11 @@ class CastApp:
             return False, "not_playing"
         host = host_of(address)
         video = self._local_video_on(host)
+        original = text
         if video:
             text = self._auto_sync(video, text)
         url = self._media().publish_subtitle_text(text, name, host)
+        self._remember_sub(url, {"text": original, "name": name, "lang": lang, "label": label})
         ok, error = direct_add_subtitle(host, url, lang, label)
         tv_name = self._tv_entries().get(address, host)
         if ok:
@@ -2154,29 +2380,98 @@ class CastApp:
         """Συγχρονίζει τους υπότιτλους με τον ήχο του βίντεο (αν είναι ενεργό στις ρυθμίσεις)."""
         if not load_config().get("subtitle_autosync", True):
             return text
+        synced, _result = self._sync_text(video, text)
+        return text if synced is None else synced
+
+    def _sync_text(self, video: str, text: str) -> tuple[str | None, str]:
+        """(υπότιτλοι, αποτέλεσμα): done = συγχρονίστηκαν, already = ήταν ήδη σωστοί (το ίδιο
+        κείμενο)· None με no_ffmpeg / unsure / failed όταν δεν έγινε."""
         if subsync.find_ffmpeg() is None:
             self.log(t("subsync_no_ffmpeg"))
-            return text
+            return None, "no_ffmpeg"
         self.log(t("subsync_running"))
         self.status(t("subsync_running"))
         try:
             result = subsync.sync(video, text)
         except Exception as exc:
             self.log(t("subsync_failed", error=exc))
-            return text
+            return None, "failed"
         finally:
             self.status(t("ready"))
         if result is None:
             self.log(t("subsync_unsure"))
-            return text
+            return None, "unsure"
         synced, offset, scale, _confidence = result
         if abs(offset) < 150 and scale == 1.0:
             self.log(t("subsync_already"))
-            return text
+            return text, "already"
         shift = f"{'+' if offset >= 0 else '−'}{abs(offset) / 1000:.1f}″"
         speed = "" if scale == 1.0 else t("subsync_speed", percent=f"{(scale - 1) * 100:+.2f}%")
         self.log(t("subsync_done", shift=shift, speed=speed))
-        return synced
+        return synced, "done"
+
+    def _remember_sub(self, url: str, source: dict):
+        """Κρατάει από πού βγήκε ένα link υποτίτλου (αρχείο ή αρχικό κείμενο)."""
+        entry = {k: source.get(k) for k in ("path", "text", "name", "lang", "label") if source.get(k)}
+        if not entry.get("path") and not entry.get("text"):
+            return
+        with self._sub_lock:
+            self._sub_sources.pop(url, None)
+            self._sub_sources[url] = entry
+            while len(self._sub_sources) > 2000:
+                self._sub_sources.pop(next(iter(self._sub_sources)))
+
+    def _resync_request(self, address: str, status: dict):
+        """Thread (poll): ο χρήστης πάτησε «Αυτόματος συγχρονισμός» στην TV."""
+        request_id = status.get("resync")
+        if not request_id or self._resync_seen.get(address) == request_id:
+            return
+        self._resync_seen[address] = request_id
+        threading.Thread(target=self._resync_worker, args=(address, dict(status)), daemon=True).start()
+
+    def _resync_worker(self, address: str, status: dict):
+        """Ξανασυγχρονίζει με τον ήχο τον υπότιτλο που βλέπει η TV, ξεκινώντας από τον αρχικό,
+        και τον αντικαθιστά. Αν δεν γίνεται, η TV δείχνει τον λόγο."""
+        host = host_of(address)
+        self.log(t("resync_requested", tv=self._tv_name(address)))
+        match = re.search(r"/media/([\w-]+)/", str(status.get("url", "")))
+        video = self.media_server.path_for_token(match.group(1)) if match and self.media_server else None
+        if not video or not os.path.isfile(video):
+            self.log(t("resync_not_local"))
+            direct_resync_error(host, "not_local")
+            return
+        current = str(status.get("subtitle") or "")
+        with self._sub_lock:
+            source = dict(self._sub_sources.get(current) or {})
+        if not source:  # π.χ. μετά από επανεκκίνηση του TVmedia: οι υπότιτλοι δίπλα στο αρχείο
+            wanted = status.get("subtitle_lang")
+            found = []
+            for path in find_local_subtitles(video):
+                stem = os.path.splitext(os.path.basename(path))[0]
+                lang, label = subtitle_language(stem)
+                found.append({"path": path, "lang": lang, "label": label or stem})
+            source = next((s for s in found if wanted and s["lang"] == wanted), found[0] if found else {})
+        text = source.get("text")
+        if not text and source.get("path"):
+            try:
+                with open(source["path"], "rb") as f:
+                    text = media_server_decode_subtitle(f.read(6 * 1024 * 1024))
+            except OSError:
+                text = None
+        if not text:
+            self.log(t("resync_no_subtitles"))
+            direct_resync_error(host, "no_subtitles")
+            return
+        synced, result = self._sync_text(video, text)
+        if synced is None:
+            direct_resync_error(host, result)
+            return
+        name = source.get("name") or os.path.basename(source.get("path") or "") or "subtitles.srt"
+        url = self._media().publish_subtitle_text(synced, name, host)
+        self._remember_sub(url, source)
+        ok, error = direct_add_subtitle(host, url, source.get("lang"), source.get("label"), replace=current or None)
+        if not ok:
+            self.log(t("subtitle_failed", error=error))
 
     def _sync_sidecar_later(self, host: str, source: str, subtitles: list[dict]):
         """Μετά το Play: συγχρονίζει τον κύριο υπότιτλο ενός τοπικού βίντεο με τον ήχο και τον
@@ -2185,6 +2480,7 @@ class CastApp:
         if not local or not load_config().get("subtitle_autosync", True):
             return
         main = next((s for s in local if s.get("lang") == get_language()), local[0])
+        self._autosync_started[(host, os.path.normcase(source))] = time.time()
 
         def run():
             try:
@@ -2196,6 +2492,7 @@ class CastApp:
             if synced is text:
                 return
             url = self._media().publish_subtitle_text(synced, os.path.basename(main["path"]), host)
+            self._remember_sub(url, main)
             direct_add_subtitle(host, url, main.get("lang"), main.get("label"), replace=main["url"])
 
         threading.Thread(target=run, daemon=True).start()
@@ -2227,6 +2524,7 @@ class CastApp:
                 if lang:
                     sub["lang"] = lang
                 result.append(sub)
+                self._remember_sub(url, sub)
         if result:
             self.log(t("subtitles_found", names=", ".join(s.get("label") or s.get("lang") or "?" for s in result)))
         return result

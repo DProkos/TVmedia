@@ -13,6 +13,7 @@ import os
 import re
 import tempfile
 import threading
+import unicodedata
 import urllib.request
 
 CHANNELS_PATH = os.path.join(os.environ.get("APPDATA", tempfile.gettempdir()), "TVmedia", "channels.json")
@@ -38,7 +39,30 @@ def clean_channel(raw: dict) -> dict | None:
         "fav": bool(raw.get("fav")),
         "user_agent": str(raw.get("user_agent") or "").strip()[:500],
         "referer": str(raw.get("referer") or "").strip()[:2000],
+        "offline": bool(raw.get("offline")),  # δεν απάντησε στον έλεγχο: δεν φαίνεται στις TV
     }
+
+
+def name_key(name: str) -> str:
+    """Για τα διπλά: χωρίς κεφαλαία, τόνους και περιττά κενά («ALPHA  HD» = «Alpha HD»)."""
+    text = unicodedata.normalize("NFD", name.casefold())
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def without_duplicates(channels: list[dict], existing: list[dict] | None = None) -> list[dict]:
+    """Τα κανάλια χωρίς όσα έχουν ίδιο όνομα (ή ίδιο link) με προηγούμενο ή με τα existing."""
+    seen_names = {name_key(c["name"]) for c in existing or []}
+    seen_urls = {c["url"] for c in existing or []}
+    result = []
+    for c in channels:
+        key = name_key(c["name"])
+        if key in seen_names or c["url"] in seen_urls:
+            continue
+        seen_names.add(key)
+        seen_urls.add(c["url"])
+        result.append(c)
+    return result
 
 
 def normalize(data: dict) -> dict:
@@ -75,7 +99,9 @@ def save(data: dict) -> dict:
 def payload(data: dict) -> dict:
     """Αυτό που παίρνει η TV. "version" αλλάζει με κάθε αλλαγή της λίστας."""
     data = normalize(data)
-    channels = [{"n": i + 1, **c} for i, c in enumerate(data["channels"])]
+    # Τα κανάλια εκτός λειτουργίας δεν πάνε στην TV· οι αριθμοί των άλλων δεν αλλάζουν.
+    channels = [{"n": i + 1, **{k: v for k, v in c.items() if k != "offline"}}
+                for i, c in enumerate(data["channels"]) if not c.get("offline")]
     body = {"categories": data["categories"], "channels": channels}
     version = hashlib.sha1(json.dumps(body, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:12]
     return {"version": version, **body}
@@ -84,6 +110,24 @@ def payload(data: dict) -> dict:
 # ---------- M3U ----------
 
 _ATTR_RE = re.compile(r'([\w-]+)="([^"]*)"')
+# Γραμμή-link ροής (http, https, rtmp, rtsp, udp, mms…): όχι σκουπίδια (π.χ. HTML σελίδας).
+_STREAM_RE = re.compile(r"^[a-z][a-z0-9+.-]{1,9}://\S+$", re.IGNORECASE)
+_GITHUB_BLOB_RE = re.compile(r"^https?://(?:www\.)?github\.com/([^/]+)/([^/]+)/(?:blob|raw)/(.+)$", re.IGNORECASE)
+
+
+def raw_list_url(url: str) -> str:
+    """Link σελίδας GitHub (…/blob/…) → το ίδιο το αρχείο (raw.githubusercontent.com)."""
+    match = _GITHUB_BLOB_RE.match(url.split("?", 1)[0].split("#", 1)[0])
+    if match:
+        user, repo, rest = match.groups()
+        return f"https://raw.githubusercontent.com/{user}/{repo}/{rest}"
+    return url
+
+
+def looks_like_html(text: str) -> bool:
+    """Κατέβηκε ιστοσελίδα αντί για λίστα M3U;"""
+    head = text.lstrip("\ufeff \r\n\t")[:1000].lower()
+    return head.startswith("<") and ("<html" in head or "<!doctype" in head)
 
 
 def parse_m3u(text: str, default_category: str = "") -> list[dict]:
@@ -112,6 +156,9 @@ def parse_m3u(text: str, default_category: str = "") -> list[dict]:
             elif key.strip().lower() in ("http-referrer", "http-referer"):
                 info["referer"] = value.strip()
         elif not line.startswith("#"):
+            if not _STREAM_RE.match(line):
+                info = {}
+                continue
             channel = clean_channel({
                 **info,
                 "url": line,
@@ -143,7 +190,13 @@ def to_m3u(data: dict) -> str:
 
 def fetch_text(url: str, timeout: float = 20) -> str:
     """Κατεβάζει μια λίστα M3U από link."""
-    request = urllib.request.Request(url, headers={"User-Agent": "TVmedia"})
+    # Κάποιοι servers απορρίπτουν άγνωστους πελάτες: ζητάμε τη λίστα σαν browser/player.
+    url = raw_list_url(url)
+    request = urllib.request.Request(url, headers={
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                      "Chrome/120.0 Safari/537.36",
+        "Accept": "*/*",
+    })
     with urllib.request.urlopen(request, timeout=timeout) as response:
         raw = response.read(20 * 1024 * 1024)
     for encoding in ("utf-8-sig", "cp1253", "latin-1"):
@@ -154,15 +207,101 @@ def fetch_text(url: str, timeout: float = 20) -> str:
     return raw.decode("utf-8", "replace")
 
 
-def check_url(url: str, user_agent: str = "", referer: str = "", timeout: float = 8) -> bool:
-    """Απαντά το κανάλι; (για τον έλεγχο νεκρών link)"""
-    headers = {"User-Agent": user_agent or "Mozilla/5.0"}
-    if referer:
-        headers["Referer"] = referer
-    request = urllib.request.Request(url, headers=headers)
+# Ο έλεγχος συστήνεται όπως ο player της TV (κάποιοι servers κόβουν άλλους πελάτες).
+PLAYER_USER_AGENT = ("Mozilla/5.0 (Linux; Android 10; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) "
+                     "Chrome/120.0 Safari/537.36")
+CHECK_TIME_LIMIT = 30.0   # δευτερόλεπτα το πολύ ανά κανάλι (με τις επαναλήψεις)
+
+
+class _Transient(Exception):
+    """Αποτυχία που μπορεί να είναι προσωρινή (timeout, 5xx, κομμένη σύνδεση): ξαναδοκιμάζεται."""
+
+
+def _fetch(url: str, headers: dict, timeout: float, limit: int = 64 * 1024, byte_range: bool = False):
+    """(τελικό URL, content-type, πρώτα bytes). HTTPError 4xx = οριστικό· τα υπόλοιπα _Transient."""
+    import socket
+    import urllib.error
+
+    request = urllib.request.Request(url, headers={**headers, **({"Range": "bytes=0-4095"} if byte_range else {})})
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            response.read(1024)
-            return response.status < 400
-    except Exception:
+            return response.geturl(), (response.headers.get("Content-Type") or "").lower(), response.read(limit)
+    except urllib.error.HTTPError as exc:
+        if exc.code >= 500 or exc.code in (408, 429):
+            raise _Transient(str(exc)) from exc
+        raise
+    except (TimeoutError, socket.timeout, ConnectionError, urllib.error.URLError, OSError) as exc:
+        raise _Transient(str(exc)) from exc
+
+
+def _playlist_lines(data: bytes) -> list[str]:
+    return [line.strip() for line in data.decode("utf-8", "replace").lstrip("\ufeff").splitlines() if line.strip()]
+
+
+def _probe(url: str, headers: dict, timeout: float) -> bool:
+    """Ένας έλεγχος: True δουλεύει, False οριστικά νεκρό· _Transient = ξαναδοκίμασε."""
+    import urllib.error
+    import urllib.parse
+
+    try:
+        final, ctype, data = _fetch(url, headers, timeout)
+    except urllib.error.HTTPError:
+        return False  # 403/404/410…: δεν θα παίξει ούτε στην TV
+    head = data.lstrip()[:200].lower()
+    if head.startswith(b"#extm3u") or "mpegurl" in ctype:
+        lines = _playlist_lines(data)
+        if not lines or not lines[0].upper().startswith("#EXTM3U"):
+            return False
+        # Master playlist: ελέγχεται και η πρώτη ποιότητα· media playlist: το πρώτο κομμάτι.
+        uris = [line for line in lines if not line.startswith("#")]
+        if not uris:
+            return False
+        nxt = urllib.parse.urljoin(final, uris[0])
+        is_master = any(line.startswith("#EXT-X-STREAM-INF") for line in lines)
+        try:
+            sub_final, sub_ctype, sub_data = _fetch(nxt, headers, timeout, byte_range=not is_master,
+                                                    limit=64 * 1024 if is_master else 4096)
+        except urllib.error.HTTPError:
+            return False
+        if is_master:
+            sub_lines = _playlist_lines(sub_data)
+            if not sub_lines or not sub_lines[0].upper().startswith("#EXTM3U"):
+                return False
+            segments = [line for line in sub_lines if not line.startswith("#")]
+            if not segments:
+                return False
+            try:
+                _fetch(urllib.parse.urljoin(sub_final, segments[0]), headers, timeout, limit=4096, byte_range=True)
+            except urllib.error.HTTPError:
+                return False
+        return True
+    # Ιστοσελίδα αντί για βίντεο (σελίδα σφάλματος, «το κανάλι δεν υπάρχει»…)
+    if "text/html" in ctype or head.startswith((b"<!doctype", b"<html")):
         return False
+    return len(data) > 0
+
+
+def check_url(url: str, user_agent: str = "", referer: str = "", timeout: float = 10) -> bool | None:
+    """Παίζει το κανάλι; True / False, ή None όταν δεν γίνεται να ελεγχθεί (π.χ. rtmp/udp).
+    Για HLS ελέγχει και ότι η λίστα είναι πραγματική λίστα και ότι απαντά το πρώτο κομμάτι
+    βίντεο. Οι προσωρινές αποτυχίες (timeout, σφάλμα server) ξαναδοκιμάζονται πριν κριθεί νεκρό."""
+    import time
+
+    if not url.lower().startswith(("http://", "https://")):
+        return None
+    headers = {"User-Agent": user_agent or PLAYER_USER_AGENT, "Accept": "*/*"}
+    if referer:
+        headers["Referer"] = referer
+    deadline = time.monotonic() + CHECK_TIME_LIMIT
+    for attempt in range(3):
+        remaining = deadline - time.monotonic()
+        if remaining < 2:
+            break
+        try:
+            return _probe(url, headers, min(timeout, remaining))
+        except _Transient:
+            if attempt < 2:
+                time.sleep(1.0 + attempt)
+        except Exception:
+            return False
+    return False

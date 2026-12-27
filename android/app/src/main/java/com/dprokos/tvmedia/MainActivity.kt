@@ -39,6 +39,10 @@ class MainActivity : Activity() {
 
     private lateinit var tabHistory: TextView
     private lateinit var tabChannels: TextView
+    private lateinit var tabLibrary: TextView
+    private lateinit var librarySection: View
+    private lateinit var libraryEmpty: View
+    private lateinit var libraryTab: LibraryTab
     private lateinit var channelsSection: View
     private lateinit var channelsEmpty: View
     private lateinit var categoriesView: LinearLayout
@@ -68,6 +72,10 @@ class MainActivity : Activity() {
 
         tabHistory = findViewById(R.id.tab_history)
         tabChannels = findViewById(R.id.tab_channels)
+        tabLibrary = findViewById(R.id.tab_library)
+        librarySection = findViewById(R.id.library_section)
+        libraryEmpty = findViewById(R.id.library_empty)
+        libraryTab = LibraryTab(this, librarySection)
         channelsSection = findViewById(R.id.channels_section)
         channelsEmpty = findViewById(R.id.channels_empty)
         categoriesView = findViewById(R.id.categories)
@@ -75,7 +83,7 @@ class MainActivity : Activity() {
         grid.layoutManager = GridLayoutManager(this, COLUMNS)
         grid.adapter = adapter
         grid.itemAnimator = null
-        for ((view, which) in listOf(tabHistory to TAB_HISTORY, tabChannels to TAB_CHANNELS)) {
+        for ((view, which) in listOf(tabHistory to TAB_HISTORY, tabLibrary to TAB_LIBRARY, tabChannels to TAB_CHANNELS)) {
             view.setOnFocusChangeListener { _, hasFocus -> if (hasFocus && keyPressed) showTab(which) }
             view.setOnClickListener { showTab(which) }
         }
@@ -86,6 +94,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         ChannelStore.onChanged = null
+        LibraryStore.onChanged = null
         super.onPause()
     }
 
@@ -96,6 +105,7 @@ class MainActivity : Activity() {
         prefs.edit().putString("tab", which).apply()
         tabHistory.isSelected = which == TAB_HISTORY
         tabChannels.isSelected = which == TAB_CHANNELS
+        tabLibrary.isSelected = which == TAB_LIBRARY
         applyVisibility()
     }
 
@@ -104,8 +114,12 @@ class MainActivity : Activity() {
         val hasChannels = catalog.channels.isNotEmpty()
         content.visibility = if (history && historyCount > 0) View.VISIBLE else View.GONE
         empty.visibility = if (history && historyCount == 0) View.VISIBLE else View.GONE
-        channelsSection.visibility = if (!history && hasChannels) View.VISIBLE else View.GONE
-        channelsEmpty.visibility = if (!history && !hasChannels) View.VISIBLE else View.GONE
+        val channels = tab == TAB_CHANNELS
+        val library = tab == TAB_LIBRARY
+        channelsSection.visibility = if (channels && hasChannels) View.VISIBLE else View.GONE
+        channelsEmpty.visibility = if (channels && !hasChannels) View.VISIBLE else View.GONE
+        librarySection.visibility = if (library && !libraryTab.isEmpty) View.VISIBLE else View.GONE
+        libraryEmpty.visibility = if (library && libraryTab.isEmpty) View.VISIBLE else View.GONE
     }
 
     // ---------- Κανάλια ----------
@@ -271,17 +285,31 @@ class MainActivity : Activity() {
         super.onResume()
         keyPressed = false
         renderChannels()
+        libraryTab.render()
         render()
-        // Άδειο ιστορικό αλλά υπάρχουν κανάλια: ανοίγουν τα κανάλια.
+        // Άδειο ιστορικό: ανοίγει το video club ή τα κανάλια, αν υπάρχουν.
         if (!prefs.contains("tab") || (tab == TAB_HISTORY && historyCount == 0)) {
-            tab = if (historyCount == 0 && catalog.channels.isNotEmpty()) TAB_CHANNELS else TAB_HISTORY
+            tab = when {
+                historyCount > 0 -> TAB_HISTORY
+                !libraryTab.isEmpty -> TAB_LIBRARY
+                catalog.channels.isNotEmpty() -> TAB_CHANNELS
+                else -> TAB_HISTORY
+            }
         }
         showTab(tab)
-        if (tab == TAB_CHANNELS) {
+        if (tab == TAB_LIBRARY) {
+            if (!libraryTab.isEmpty) libraryTab.focus() else tabLibrary.requestFocus()
+        } else if (tab == TAB_CHANNELS) {
             if (catalog.channels.isNotEmpty()) focusGrid(adapter.positionOf(ChannelStore.lastChannel))
             else tabChannels.requestFocus()
         } else if (historyCount == 0) {
             tabHistory.requestFocus()
+        }
+        LibraryStore.onChanged = {
+            val focused = libraryTab.hasFocus()
+            libraryTab.render()
+            showTab(tab)
+            if (focused) libraryTab.focus()
         }
         ChannelStore.onChanged = {
             // Νέα λίστα από τον υπολογιστή: ανανέωση, χωρίς να χάνεται η θέση σου.
@@ -415,6 +443,7 @@ class MainActivity : Activity() {
         var overlayAsked = false
         const val TAB_HISTORY = "history"
         const val TAB_CHANNELS = "channels"
+        const val TAB_LIBRARY = "library"
         const val COLUMNS = 4
     }
 }
