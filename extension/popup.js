@@ -63,6 +63,43 @@ async function sendToTV(link, button) {
   }
 }
 
+// «🎬 Video club»: το link μπαίνει στο video club του TVmedia (με αφίσα και στοιχεία από
+// το TMDB) και η TV το παίζει από εκεί και με τον υπολογιστή κλειστό.
+async function addToClub(link, button) {
+  button.disabled = true;
+  statusEl.textContent = msg("clubAdding");
+  const body = { url: link.url, title: pageTitle, page: pageUrl };
+  if (currentSubs.length) body.subtitles = currentSubs.map(({ url, lang, label }) => ({ url, lang, label }));
+  if (link.origin) {
+    body.referer = link.origin + "/";
+    body.origin = link.origin;
+    body.userAgent = navigator.userAgent;
+  }
+  try {
+    const resp = await fetch(TVMEDIA_ENDPOINT.replace("/play", "/library/add"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (resp.ok && data.ok) {
+      let text = msg("club_" + data.result).replace("{title}", data.title || "");
+      if (!data.has_key) text += " " + msg("clubNoKey");
+      else if (!data.matched) text += " " + msg("clubNotMatched");
+      statusEl.textContent = text;
+      if (data.result !== "exists") button.textContent = "✓";
+    } else if (resp.status === 404) {
+      statusEl.textContent = msg("clubOldApp");
+    } else {
+      statusEl.textContent = `${msg("appError")} (HTTP ${resp.status}${data.error ? " " + data.error : ""})`;
+    }
+  } catch {
+    statusEl.textContent = msg("appNotFound");
+  } finally {
+    button.disabled = false;
+  }
+}
+
 async function copyToClipboard(url, button) {
   try {
     await navigator.clipboard.writeText(url);
@@ -392,13 +429,19 @@ function renderLinks({ videos, players, subtitles = [] }) {
     playBtn.textContent = msg("playOnTv");
     playBtn.addEventListener("click", () => sendToTV(link, playBtn));
 
+    const clubBtn = document.createElement("button");
+    clubBtn.className = "club";
+    clubBtn.textContent = msg("toClub");
+    clubBtn.title = msg("toClubTitle");
+    clubBtn.addEventListener("click", () => addToClub(link, clubBtn));
+
     const copyBtn = document.createElement("button");
     copyBtn.className = "secondary";
-    copyBtn.textContent = msg("copy");
+    copyBtn.textContent = "📋";
     copyBtn.title = msg("copyTitle");
     copyBtn.addEventListener("click", () => copyToClipboard(url, copyBtn));
 
-    row.append(playBtn, copyBtn);
+    row.append(playBtn, clubBtn, copyBtn);
     item.append(label, row);
     linksDiv.appendChild(item);
   });
@@ -605,7 +648,7 @@ async function findAndSend(tabId, button) {
   }
 }
 
-const EXPECTED_VERSION = "1.9.0";
+const EXPECTED_VERSION = "1.10.0";
 
 function checkExtensionVersion() {
   if (chrome.runtime.getManifest().version === EXPECTED_VERSION) return;
@@ -630,9 +673,6 @@ tvRefresh.title = msg("tvRefresh");
 
 // "" = δεν βρέθηκε TV: αποφασίζει το TVmedia (προεπιλεγμένη TV ή ερώτηση)
 const selectedTV = () => (tvSelect.disabled ? "" : tvSelect.value);
-const installBtn = document.getElementById("install-player");
-installBtn.textContent = msg("installPlayer");
-installBtn.title = msg("installPlayerTitle");
 
 async function loadTVs(refresh = false, retry = true) {
   tvSelect.disabled = true;
@@ -650,7 +690,6 @@ async function loadTVs(refresh = false, retry = true) {
     }
     tvSelect.replaceChildren(new Option(msg("tvAppMissing"), ""));
     tvRefresh.disabled = false;
-    installBtn.disabled = true;
     return;
   }
   const { tvTarget } = await chrome.storage.local.get("tvTarget");
@@ -660,7 +699,6 @@ async function loadTVs(refresh = false, retry = true) {
   }
   const values = [...tvSelect.options].map((o) => o.value);
   tvRefresh.disabled = false;
-  installBtn.disabled = values.length === 0;
   if (values.length === 0) {
     // Καμία γνωστή TV: ψάχνουμε αυτόματα μία φορά στο δίκτυο.
     if (retry && !refresh) return loadTVs(true, false);
@@ -671,33 +709,19 @@ async function loadTVs(refresh = false, retry = true) {
   tvSelect.disabled = false;
 }
 
-installBtn.addEventListener("click", async () => {
-  installBtn.disabled = true;
-  try {
-    const resp = await fetch(TVS_ENDPOINT.replace("/tvs", "/install"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ target: selectedTV() }),
-    });
-    statusEl.textContent = msg(resp.ok ? "installStarted" : resp.status === 409 ? "busy" : "appError");
-  } catch {
-    statusEl.textContent = msg("appNotFound");
-  } finally {
-    installBtn.disabled = false;
-  }
-});
-
 tvSelect.addEventListener("change", () => chrome.storage.local.set({ tvTarget: tvSelect.value }));
 tvRefresh.addEventListener("click", () => loadTVs(true));
 loadTVs();
 // Ο τίτλος της σελίδας γίνεται τίτλος του βίντεο στον TVmedia Player (και στο ιστορικό του).
 let pageTitle = "";
+let pageUrl = "";
 let currentTabId;
 
 chrome.tabs.query({ active: true, currentWindow: true }, async (tabs) => {
   const tabId = tabs[0]?.id;
   currentTabId = tabId;
   pageTitle = (tabs[0]?.title || "").trim().slice(0, 200);
+  pageUrl = tabs[0]?.url || "";
   try {
     const { mirror } = await chrome.storage.session.get("mirror");
     mirroring = mirror?.tabId === tabId;

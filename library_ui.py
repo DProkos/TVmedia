@@ -2,10 +2,12 @@
 
 import os
 import threading
+import urllib.parse
 import tkinter as tk
 import webbrowser
 from tkinter import filedialog, messagebox, ttk
 
+import channels
 import library
 import ui_widgets as ui
 from channels_ui import _center, _entry, _set_icon, setup_tree_style
@@ -16,9 +18,11 @@ TMDB_KEY_URL = "https://www.themoviedb.org/settings/api"
 
 class LibraryWindow:
     def __init__(self, root, get_config, set_config, on_scan, language: str, icon: str | None = None,
-                 enable_clipboard=None):
+                 enable_clipboard=None, on_change=None):
         """get_config() -> dict, set_config(**values), on_scan(force: bool): ζητά σάρωση από το app
-        (το app καλεί μετά show_library/set_status)."""
+        (το app καλεί μετά show_library/set_status). on_change(data): άλλαξαν οι ταινίες από το
+        internet (σβήσιμο, έλεγχος link): το app τις στέλνει στις TV."""
+        self.on_change = on_change or (lambda data: None)
         self.get_config = get_config
         self.set_config = set_config
         self.on_scan = on_scan
@@ -81,6 +85,11 @@ class LibraryWindow:
         self.count_label.pack(side="left")
         ui.FlatButton(head, t("lib_fix"), self._fix_match, kind="ghost", font=ui.FONT_SMALL,
                       padx=8, pady=2).pack(side="right")
+        ui.FlatButton(head, t("lib_web_delete"), self._delete_web, kind="ghost", font=ui.FONT_SMALL,
+                      padx=8, pady=2).pack(side="right", padx=(0, 4))
+        self.check_btn = ui.FlatButton(head, t("lib_web_check"), self._check_web, kind="ghost",
+                                       font=ui.FONT_SMALL, padx=8, pady=2)
+        self.check_btn.pack(side="right", padx=(0, 4))
         self.only_unmatched = tk.BooleanVar(value=False)
         tk.Checkbutton(head, text=t("lib_only_unmatched"), variable=self.only_unmatched, command=self._fill,
                        bg=ui.SURFACE, fg=ui.MUTED, selectcolor=ui.BG, activebackground=ui.SURFACE,
@@ -89,7 +98,7 @@ class LibraryWindow:
         frame = tk.Frame(body, bg=ui.SURFACE)
         frame.pack(fill="both", expand=True, pady=(6, 0))
         columns = ("ok", "title", "year", "kind", "file")
-        self.tree = ttk.Treeview(frame, columns=columns, show="headings", style="Ch.Treeview", selectmode="browse")
+        self.tree = ttk.Treeview(frame, columns=columns, show="headings", style="Ch.Treeview", selectmode="extended")
         for column, title, width, stretch in (("ok", "", 30, False), ("title", t("lib_col_title"), 300, True),
                                               ("year", t("lib_col_year"), 60, False),
                                               ("kind", t("lib_col_kind"), 110, False),
@@ -101,6 +110,8 @@ class LibraryWindow:
         self.tree.pack(side="left", fill="both", expand=True)
         scroll.pack(side="left", fill="y")
         self.tree.bind("<Double-Button-1>", lambda e: self._fix_match())
+        self.tree.bind("<Delete>", lambda e: self._delete_web())
+        self.tree.bind("<Button-1>", lambda e: self.tree.focus_set(), add="+")
 
         bottom = tk.Frame(self.win, bg=ui.BG)
         bottom.pack(fill="x", padx=16, pady=(8, 10))
@@ -188,9 +199,10 @@ class LibraryWindow:
     def show_library(self, data: dict):
         if not self.win.winfo_exists():
             return
-        self.items = sorted(data.get("items", {}).values(),
+        self.items = sorted(list(data.get("items", {}).values()) + list(data.get("web", {}).values()),
                             key=lambda i: (i.get("series") or i.get("title") or "").casefold() +
                             f"{i.get('season', 0):03d}{i.get('episode', 0):04d}")
+        self._by_key = {i["path"]: i for i in self.items}
         self._fill()
 
     def _fill(self):
@@ -209,9 +221,13 @@ class LibraryWindow:
                                                                   if item.get("episode_title") else "")
             else:
                 kind, title = t("lib_movie"), item["title"]
-            self.tree.insert("", "end", iid=item["path"], values=(
-                "✓" if item.get("matched") else "?", title, item.get("year") or "", kind,
-                os.path.basename(item["path"])))
+            if item.get("url"):  # από το internet: το site (⚠ = δεν παίζει, δεν πάει στις TV)
+                where = "🌐 " + (urllib.parse.urlsplit(item["url"]).hostname or "")
+                mark = "⚠" if item.get("offline") else ("✓" if item.get("matched") else "?")
+            else:
+                where = os.path.basename(item["path"])
+                mark = "✓" if item.get("matched") else "?"
+            self.tree.insert("", "end", iid=item["path"], values=(mark, title, item.get("year") or "", kind, where))
 
     # ---------- διόρθωση αντιστοίχισης ----------
 
@@ -224,15 +240,68 @@ class LibraryWindow:
             messagebox.showinfo(t("lib_window_title"), t("lib_need_key"), parent=self.win)
             return
         path = selection[0]
-        parsed = library.parse_filename(path)
+        item = self._by_key.get(path, {})
+        if item.get("url"):
+            parsed = library.parse_web_title(item.get("source_title", ""), item["url"])
+            label = item.get("source_title") or item["url"]
+        else:
+            parsed, label = library.parse_filename(path), os.path.basename(path)
         MatchDialog(self.win, path, parsed, key, self.language, self.icon, self.enable_clipboard,
-                    on_done=lambda data: (self.show_library(data), self.on_scan(False)))
+                    on_done=lambda data: (self.show_library(data), self.on_change(data)), label=label)
+
+    # ---------- ταινίες από το internet ----------
+
+    def _selected_web(self) -> list[dict]:
+        return [self._by_key[k] for k in self.tree.selection() if self._by_key.get(k, {}).get("url")]
+
+    def _delete_web(self):
+        items = self._selected_web()
+        if not items:
+            if self.tree.selection():
+                messagebox.showinfo(t("lib_window_title"), t("lib_web_only_delete"), parent=self.win)
+            return
+        if not messagebox.askyesno(t("lib_window_title"), t("lib_web_delete_q", n=len(items)), parent=self.win):
+            return
+        data = library.remove_web([i["path"] for i in items])
+        self.show_library(data)
+        self.on_change(data)
+
+    def _check_web(self):
+        """Ποια link από το internet παίζουν ακόμα (όσα όχι, δεν πάνε στις TV)."""
+        targets = self._selected_web() or [i for i in self.items if i.get("url")]
+        if not targets:
+            self.set_status(t("lib_web_none"))
+            return
+        self.check_btn.state(["disabled"])
+        self.set_status(t("ch_checking", n=len(targets)))
+
+        def one(item):
+            ok = channels.check_url(item["url"], item.get("user_agent", ""), item.get("referer", ""))
+            return item["path"], ok
+
+        def work():
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                results = {k: ok for k, ok in pool.map(one, targets) if ok is not None}
+            data = library.set_web_offline({k: not ok for k, ok in results.items()})
+            self.win.after(0, lambda: done(data, results))
+
+        def done(data, results):
+            if not self.win.winfo_exists():
+                return
+            self.check_btn.state(["!disabled"])
+            self.show_library(data)
+            self.on_change(data)
+            dead = sum(1 for ok in results.values() if not ok)
+            self.set_status(t("lib_web_checked", ok=len(results) - dead, dead=dead))
+
+        threading.Thread(target=work, daemon=True).start()
 
 
 class MatchDialog:
     """Ψάχνεις στο TMDB και διαλέγεις τη σωστή ταινία ή σειρά για ένα αρχείο."""
 
-    def __init__(self, parent, path, parsed, key, language, icon, enable_clipboard, on_done):
+    def __init__(self, parent, path, parsed, key, language, icon, enable_clipboard, on_done, label=None):
         self.path, self.key, self.language, self.on_done = path, key, language, on_done
         self.results: list[dict] = []
         win = self.win = tk.Toplevel(parent)
@@ -240,7 +309,7 @@ class MatchDialog:
         win.configure(bg=ui.BG, padx=16, pady=12)
         win.transient(parent)
         _set_icon(win, icon)
-        tk.Label(win, text=os.path.basename(path), bg=ui.BG, fg=ui.MUTED, font=ui.FONT_SMALL,
+        tk.Label(win, text=(label or os.path.basename(path))[:100], bg=ui.BG, fg=ui.MUTED, font=ui.FONT_SMALL,
                  anchor="w").grid(row=0, column=0, columnspan=3, sticky="w")
         self.query = tk.StringVar(value=parsed["title"] + (f" {parsed['year']}" if parsed.get("year") else ""))
         entry = _entry(win, self.query, enable_clipboard, width=44)

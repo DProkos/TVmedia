@@ -119,15 +119,6 @@
   "tvAppMissing": {
     "message": "Το TVmedia δεν τρέχει στον υπολογιστή"
   },
-  "installPlayer": {
-    "message": "📥 Εγκατάσταση TVmedia Player σε αυτή την TV"
-  },
-  "installPlayerTitle": {
-    "message": "Βάζει (ή ενημερώνει) τον TVmedia Player στην επιλεγμένη TV μέσω ADB"
-  },
-  "installStarted": {
-    "message": "Η εγκατάσταση ξεκίνησε — δες την πρόοδο στο TVmedia του υπολογιστή."
-  },
   "tvNone": {
     "message": "Δεν βρέθηκε TV — πάτα ↻"
   },
@@ -166,5 +157,32 @@
   },
   "subsFetchFailed": {
     "message": "Δεν ήταν δυνατή η λήψη των υποτίτλων από τη σελίδα."
+  },
+  "toClub": {
+    "message": "🎬 Video club"
+  },
+  "toClubTitle": {
+    "message": "Βάζει την ταινία στο Video club του TVmedia (με αφίσα από το TMDB). Η TV την παίζει από εκεί, και με τον υπολογιστή κλειστό."
+  },
+  "clubAdding": {
+    "message": "Προσθήκη στο Video club…"
+  },
+  "club_added": {
+    "message": "✓ Στο Video club: {title}"
+  },
+  "club_replaced": {
+    "message": "✓ Νέο link για {title} στο Video club (το παλιό αντικαταστάθηκε)."
+  },
+  "club_exists": {
+    "message": "Το {title} υπάρχει ήδη στο Video club με αυτό το link."
+  },
+  "clubNoKey": {
+    "message": "(Χωρίς κλειδί TMDB: μπήκε χωρίς αφίσα. Βάλ' το στο 🎬 Video club του TVmedia.)"
+  },
+  "clubNotMatched": {
+    "message": "(Δεν βρέθηκε στο TMDB: διόρθωσέ το με «Διόρθωση αντιστοίχισης» στο TVmedia.)"
+  },
+  "clubOldApp": {
+    "message": "Χρειάζεται νεότερο TVmedia στον υπολογιστή."
   }
 }

@@ -119,15 +119,6 @@
   "tvAppMissing": {
     "message": "TVmedia is not running on the PC"
   },
-  "installPlayer": {
-    "message": "📥 Install TVmedia Player on this TV"
-  },
-  "installPlayerTitle": {
-    "message": "Installs (or updates) TVmedia Player on the selected TV over ADB"
-  },
-  "installStarted": {
-    "message": "Installation started — see the progress in TVmedia on the PC."
-  },
   "tvNone": {
     "message": "No TV found — press ↻"
   },
@@ -166,5 +157,32 @@
   },
   "subsFetchFailed": {
     "message": "Couldn't download the subtitles from the page."
+  },
+  "toClub": {
+    "message": "🎬 Video club"
+  },
+  "toClubTitle": {
+    "message": "Adds the movie to TVmedia's Video club (with a poster from TMDB). The TV plays it from there, even with the PC off."
+  },
+  "clubAdding": {
+    "message": "Adding to the Video club…"
+  },
+  "club_added": {
+    "message": "✓ In the Video club: {title}"
+  },
+  "club_replaced": {
+    "message": "✓ New link for {title} in the Video club (the old one was replaced)."
+  },
+  "club_exists": {
+    "message": "{title} is already in the Video club with this link."
+  },
+  "clubNoKey": {
+    "message": "(No TMDB key: added without a poster. Add one in TVmedia's 🎬 Video club.)"
+  },
+  "clubNotMatched": {
+    "message": "(Not found on TMDB: fix it with “Fix match” in TVmedia.)"
+  },
+  "clubOldApp": {
+    "message": "TVmedia on the PC needs an update."
   }
 }

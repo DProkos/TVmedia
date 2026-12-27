@@ -217,16 +217,13 @@
   .tv-row select:focus { outline: 2px solid #2196f3; outline-offset: -1px; }
   .tv-row button { width: auto; flex: none; padding: 6px 10px; background: #37474f; }
   .tv-row button:hover { background: #455a64; }
-  button.install {
-    background: transparent;
-    border: 1px solid #2c3e4f;
-    color: #9db4c0;
-    font-weight: 500;
-    padding: 6px;
-    margin: -4px 0 12px;
+  .row button.club {
+    width: auto;
+    flex: 0 0 auto;
+    background: #3a2f55;
   }
-  button.install:hover { background: #1e2b38; color: #e8eef2; }
-  button.install:disabled { background: transparent; color: #4a5a66; }
+  .row button.club:hover { background: #4a3d6b; }
+  .tv-row { margin-bottom: 12px; }
 </style>
 </head>
 <body>
@@ -236,7 +233,6 @@
     <select id="tv-select" disabled></select>
     <button id="tv-refresh" class="secondary" type="button">↻</button>
   </div>
-  <button id="install-player" class="install" type="button" disabled></button>
   <div id="links"></div>
   <div class="manual row">
     <input id="manual-url" type="text" />

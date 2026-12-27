@@ -5,6 +5,8 @@
 - Ρωτάει το TMDB (με το δικό σου δωρεάν κλειδί) για αφίσα, φόντο, περιγραφή, βαθμολογία
   και είδος. Οι απαντήσεις κρατιούνται (library.json), ώστε κάθε αρχείο να ψάχνεται μία φορά.
 - Οι εικόνες δεν κατεβαίνουν στον υπολογιστή: η TV τις παίρνει απευθείας από το TMDB.
+- Ταινίες από το internet: η επέκταση στέλνει το link του βίντεο που βρήκε (μένουν στο
+  "web" της βιβλιοθήκης και η TV τις παίζει και με τον υπολογιστή κλειστό).
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
 """
@@ -165,6 +167,10 @@ class Tmdb:
             results = self.get(f"/search/{kind}", query=title, language=self.language).get("results", [])
         return results
 
+    def find_imdb(self, imdb_id: str) -> dict:
+        """Ταινία / σειρά / επεισόδιο από τον κωδικό του IMDb (tt1234567)."""
+        return self.get(f"/find/{imdb_id}", external_source="imdb_id", language=self.language)
+
     def details(self, kind: str, tmdb_id: int) -> dict:
         data = self.get(f"/{kind}/{tmdb_id}", language=self.language)
         if data and not data.get("overview") and self.language != "en-US":
@@ -199,6 +205,7 @@ def load() -> dict:
     data.setdefault("matches", {})    # "movie|τίτλος|χρονιά" -> στοιχεία TMDB (ή {} = δεν βρέθηκε)
     data.setdefault("overrides", {})  # path -> {"kind": "movie"|"tv", "tmdb_id": n}  (διόρθωση αντιστοίχισης)
     data.setdefault("episodes", {})   # "tvid|s|e" -> στοιχεία επεισοδίου
+    data.setdefault("web", {})        # "web:…" -> ταινία/επεισόδιο από link του internet
     return data
 
 
@@ -232,12 +239,19 @@ def _match_info(tmdb: Tmdb, kind: str, tmdb_id: int) -> dict:
 def _best(results: list[dict], title: str, year: int | None, kind: str) -> dict | None:
     if not results:
         return None
+    key = "release_date" if kind == "movie" else "first_air_date"
+    wanted = re.sub(r"\W+", " ", title).strip().casefold()
+
+    def exact(r: dict) -> bool:
+        names = (r.get("title"), r.get("name"), r.get("original_title"), r.get("original_name"))
+        return any(n and re.sub(r"\W+", " ", n).strip().casefold() == wanted for n in names)
+
+    top = results[:8]
     if year:
-        key = "release_date" if kind == "movie" else "first_air_date"
-        for r in results[:5]:
-            if (r.get(key) or "")[:4] == str(year):
-                return r
-    return results[0]
+        same_year = [r for r in top if (r.get(key) or "")[:4] == str(year)]
+        return next((r for r in same_year if exact(r)), same_year[0] if same_year else results[0])
+    # Χωρίς χρονιά: ο ίδιος ακριβώς τίτλος (π.χ. «Dark» και όχι «Dark Shadows»), αλλιώς ο πρώτος.
+    return next((r for r in top if exact(r)), results[0])
 
 
 def lookup(tmdb: Tmdb, data: dict, kind: str, title: str, year: int | None) -> dict:
@@ -276,10 +290,39 @@ def build_item(path: str, data: dict, tmdb: Tmdb | None) -> dict:
     if parsed["type"] == "episode":
         item.update(season=parsed["season"], episode=parsed["episode"], series=parsed["title"],
                     series_id="name:" + parsed["title"].lower(), episode_title="", still="")
+    return _fill_from_tmdb(item, parsed, data, tmdb, data["overrides"].get(path))
+
+
+def _imdb_match(tmdb: Tmdb, data: dict, imdb_id: str) -> dict:
+    """{"kind", "tmdb_id", "season"?, "episode"?} από τον κωδικό IMDb (με cache). {} αν δεν βρέθηκε."""
+    key = f"imdb|{imdb_id}"
+    if key not in data["matches"]:
+        found = tmdb.find_imdb(imdb_id)
+        result = {}
+        if found.get("movie_results"):
+            result = {"kind": "movie", "tmdb_id": found["movie_results"][0]["id"]}
+        elif found.get("tv_episode_results"):
+            ep = found["tv_episode_results"][0]
+            result = {"kind": "tv", "tmdb_id": ep["show_id"], "season": ep.get("season_number"),
+                      "episode": ep.get("episode_number")}
+        elif found.get("tv_results"):
+            result = {"kind": "tv", "tmdb_id": found["tv_results"][0]["id"]}
+        data["matches"][key] = result
+    return data["matches"][key]
+
+
+def _fill_from_tmdb(item: dict, parsed: dict, data: dict, tmdb: Tmdb | None, override: dict | None,
+                    imdb_id: str = "") -> dict:
+    """Συμπληρώνει τα στοιχεία του TMDB: από διόρθωση, από κωδικό IMDb ή ψάχνοντας τον τίτλο."""
     if tmdb is None:
         return item
-    override = data["overrides"].get(path)
-    kind = "tv" if parsed["type"] == "episode" else "movie"
+    if not override and imdb_id:
+        found = _imdb_match(tmdb, data, imdb_id)
+        if found:
+            override = {"kind": found["kind"], "tmdb_id": found["tmdb_id"]}
+            if found.get("season") and found.get("episode"):
+                item.update(type="episode", season=found["season"], episode=found["episode"])
+    kind = "tv" if item["type"] == "episode" else "movie"
     if override:
         kind = override["kind"]
         key = f"id|{kind}|{override['tmdb_id']}"
@@ -296,6 +339,10 @@ def build_item(path: str, data: dict, tmdb: Tmdb | None) -> dict:
     if kind == "tv":
         if item["type"] != "episode":  # διόρθωση: ταινία -> επεισόδιο χωρίς SxxEyy
             item.update(type="episode", season=1, episode=1)
+        item.setdefault("season", 1)
+        item.setdefault("episode", 1)
+        item.setdefault("episode_title", "")
+        item.setdefault("still", "")
         item.update(series=info["title"], series_id=f"tv:{info['tmdb_id']}", series_overview=info["overview"])
         ep = episode_info(tmdb, data, info["tmdb_id"], item["season"], item["episode"])
         if ep:
@@ -329,9 +376,14 @@ def scan(folders: list[str], key: str, language: str = "el-GR", progress=None, r
             progress(index + 1, len(paths))
         if index % 20 == 19:  # αποθήκευση στην πορεία, για να μη χαθεί δουλειά
             data["items"] = {**old, **items}
+            data["web"] = load()["web"]  # η επέκταση μπορεί να πρόσθεσε κάτι στο μεταξύ
             save(data)
     data["items"] = items
-    data["overrides"] = {p: o for p, o in data["overrides"].items() if p in items}
+    data["web"] = load()["web"]
+    for web_key, entry in list(data["web"].items()):  # ταινίες από το internet
+        if rebuild or (tmdb is not None and not entry.get("matched")):
+            data["web"][web_key] = build_web_item(entry, data, tmdb)
+    data["overrides"] = {p: o for p, o in data["overrides"].items() if p in items or p in data["web"]}
     save(data)
     return data
 
@@ -340,12 +392,123 @@ def rematch(path: str, kind: str, tmdb_id: int, key: str, language: str = "el-GR
     """Διόρθωση αντιστοίχισης ενός αρχείου (και όσων άλλων επεισοδίων της ίδιας σειράς)."""
     data = load()
     tmdb = Tmdb(key, language)
-    old = data["items"].get(path, {})
+    old = data["items"].get(path) or data["web"].get(path) or {}
     targets = [path]
     if old.get("type") == "episode":  # όλα τα επεισόδια με την ίδια (λάθος) σειρά
-        targets = [p for p, it in data["items"].items() if it.get("series_id") == old.get("series_id")] or [path]
+        targets = [p for p, it in {**data["items"], **data["web"]}.items()
+                   if it.get("series_id") == old.get("series_id")] or [path]
     for p in targets:
         data["overrides"][p] = {"kind": kind, "tmdb_id": tmdb_id}
-        data["items"][p] = build_item(p, data, tmdb)
+        if p in data["web"]:
+            data["web"][p] = build_web_item(data["web"][p], data, tmdb)
+        else:
+            data["items"][p] = build_item(p, data, tmdb)
+    save(data)
+    return data
+
+
+# ---------- ταινίες από το internet (link που βρήκε η επέκταση) ----------
+
+IMDB_RE = re.compile(r"(?<![a-z0-9])(tt\d{7,9})(?!\d)", re.I)
+# Λέξεις των sites στον τίτλο της σελίδας («… online με ελληνικούς υπότιτλους», «Watch … free»).
+_WEB_JUNK_RE = re.compile(
+    r"\b(watch|online|free|full movie|full|hd|streaming|stream|download|greek subs?|subbed|"
+    r"με ελληνικούς υπότιτλους|με ελληνικους υποτιτλους|ελληνικοί υπότιτλοι|ελληνικους υποτιτλους|"
+    r"υπότιτλους|υποτιτλους|δείτε|δειτε|ταινία|ταινια|ταινίες|ταινιες|σειρά|σειρα|"
+    r"ολόκληρη|ολοκληρη|δωρεάν|δωρεαν)\b", re.I)
+_SEASON_EP_RES = (
+    re.compile(r"(?:season|σεζ[οό]ν|κ[υύ]κλος)\s*(\d{1,2}).{0,20}?(?:episode|επεισ[οό]διο|επ\.?)\s*(\d{1,3})", re.I),
+)
+WEB_SOURCE_FIELDS = ("id", "url", "page", "referer", "origin", "user_agent", "subtitles", "added", "offline",
+                     "source_title", "imdb")
+
+
+def web_key(url: str) -> str:
+    return "web:" + hashlib.sha1(url.encode("utf-8")).hexdigest()[:12]
+
+
+def parse_web_title(title: str, url: str = "") -> dict:
+    """Τίτλος σελίδας (και link) -> {"type", "title", "year", "season"?, "episode"?}."""
+    text = re.sub(r"\s+", " ", title or "").strip()
+    for regex in _SEASON_EP_RES:  # «Σεζόν 1 Επεισόδιο 2» -> S01E02 (για το parse_filename)
+        text = regex.sub(lambda m: f" S{int(m.group(1)):02d}E{int(m.group(2)):02d} ", text)
+    # Το όνομα του site είναι συνήθως μετά από « | », « – » ή « - ».
+    parts = [p.strip() for p in re.split(r"\s+[|–—]\s+|\s+-\s+|\s+::\s+", text) if p.strip()]
+    main = next((p for p in parts if re.search(r"[A-Za-zΑ-Ωα-ωάέήίόύώ]", p) and not re.fullmatch(
+        r"[\w.-]+\.(com|net|org|gr|tv|online|site|store|to|cc|me|xyz|io)", p, re.I)), text)
+    episode_part = next((p for p in parts if re.search(r"S\d{1,2}E\d{1,3}", p, re.I)), "")
+    if episode_part and episode_part != main:
+        main = f"{main} {episode_part}"
+    main = _WEB_JUNK_RE.sub(" ", main)
+    parsed = parse_filename(re.sub(r"\s+", " ", main).strip(" -:|") + ".mp4")
+    if not parsed["title"] and url:
+        parsed = parse_filename(urllib.parse.urlsplit(url).path.rstrip("/").split("/")[-1] or "video")
+    return parsed
+
+
+def build_web_item(entry: dict, data: dict, tmdb: Tmdb | None) -> dict:
+    """Ταινία/επεισόδιο από link: τα στοιχεία της πηγής + του TMDB."""
+    source = {k: entry[k] for k in WEB_SOURCE_FIELDS if k in entry}
+    parsed = parse_web_title(source.get("source_title", ""), source["url"])
+    item = {**source, "path": source["id"], "type": parsed["type"], "title": parsed["title"],
+            "year": parsed["year"], "overview": "", "poster": "", "backdrop": "", "rating": 0, "genres": [],
+            "matched": False}
+    if parsed["type"] == "episode":
+        item.update(season=parsed["season"], episode=parsed["episode"], series=parsed["title"],
+                    series_id="name:" + parsed["title"].lower(), episode_title="", still="")
+    return _fill_from_tmdb(item, parsed, data, tmdb, data["overrides"].get(source["id"]), source.get("imdb", ""))
+
+
+def _same_title(a: dict, b: dict) -> bool:
+    if not a.get("matched") or not b.get("matched") or a.get("tmdb_id") != b.get("tmdb_id"):
+        return False
+    if a["type"] != b["type"]:
+        return False
+    return a["type"] == "movie" or (a.get("season"), a.get("episode")) == (b.get("season"), b.get("episode"))
+
+
+def add_web(source: dict, key: str, language: str = "el-GR") -> tuple[dict, dict, str]:
+    """Προσθέτει link στο video club. (βιβλιοθήκη, στοιχείο, "added"|"replaced"|"exists").
+    Αν η ίδια ταινία (ή το ίδιο επεισόδιο) υπάρχει ήδη από το internet, αλλάζει το link της
+    (π.χ. το παλιό site έκλεισε) και κρατά την ημερομηνία προσθήκης."""
+    data = load()
+    tmdb = Tmdb(key, language) if key else None
+    url = source["url"]
+    imdb = IMDB_RE.search(url) or IMDB_RE.search(source.get("page", "")) or IMDB_RE.search(source.get("source_title", ""))
+    entry = {**source, "id": web_key(url), "added": int(time.time()), "offline": False,
+             "imdb": imdb.group(1).lower() if imdb else ""}
+    for existing_key, existing in data["web"].items():
+        if existing.get("url") == url:
+            existing.update(offline=False)
+            save(data)
+            return data, existing, "exists"
+    item = build_web_item(entry, data, tmdb)
+    for existing_key, existing in list(data["web"].items()):
+        if _same_title(existing, item):
+            # Ίδιο id με πριν: η TV καταλαβαίνει ότι είναι η ίδια ταινία και κρατά τη θέση.
+            item.update(id=existing_key, path=existing_key, added=existing.get("added", item["added"]))
+            data["web"][existing_key] = item
+            save(data)
+            return data, item, "replaced"
+    data["web"][item["id"]] = item
+    save(data)
+    return data, item, "added"
+
+
+def remove_web(keys: list[str]) -> dict:
+    data = load()
+    for k in keys:
+        data["web"].pop(k, None)
+        data["overrides"].pop(k, None)
+    save(data)
+    return data
+
+
+def set_web_offline(states: dict[str, bool]) -> dict:
+    """{key: True/False}: όσα δεν παίζουν δεν πάνε στις TV (μένουν εδώ για νέο link)."""
+    data = load()
+    for k, offline in states.items():
+        if k in data["web"]:
+            data["web"][k]["offline"] = offline
     save(data)
     return data

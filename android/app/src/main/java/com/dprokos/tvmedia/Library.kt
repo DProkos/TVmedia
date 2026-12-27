@@ -7,7 +7,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-/** Μια ταινία ή ένα επεισόδιο του video club (τα αρχεία είναι στον υπολογιστή). */
+/** Μια ταινία ή ένα επεισόδιο του video club: αρχείο του υπολογιστή ή link από το internet
+ *  (αυτά παίζουν και με τον υπολογιστή κλειστό, με τα headers της σελίδας όπου βρέθηκαν). */
 data class LibraryItem(
     val id: String,
     val isEpisode: Boolean,
@@ -28,6 +29,9 @@ data class LibraryItem(
     val episode: Int,
     val episodeTitle: String,
     val still: String,
+    val referer: String = "",
+    val origin: String = "",
+    val userAgent: String = "",
 ) {
     val code get() = "S%02dE%02d".format(season, episode)
 
@@ -110,6 +114,9 @@ class LibraryCatalog(val version: String, val items: List<LibraryItem>) {
                     episode = o.optInt("episode"),
                     episodeTitle = o.optString("episode_title"),
                     still = o.optString("still"),
+                    referer = o.optString("referer"),
+                    origin = o.optString("origin"),
+                    userAgent = o.optString("user_agent"),
                 )
             }
             LibraryCatalog(json.optString("version"), items)
@@ -138,6 +145,16 @@ object LibraryStore {
     @Synchronized
     fun save(context: Context, text: String): Boolean {
         val catalog = LibraryCatalog.parse(text) ?: return false
+        // Ταινία από το internet με νέο link (ίδιο id): η θέση στο ιστορικό περνά στο νέο link.
+        val previous = get(context).items.associateBy { it.id }
+        val history = HistoryStore(context)
+        for (item in catalog.items) {
+            val old = previous[item.id] ?: continue
+            if (old.url != item.url) {
+                history.moveUrl(old.url, item.url, item.referer.ifBlank { null }, item.origin.ifBlank { null },
+                    item.userAgent.ifBlank { null })
+            }
+        }
         val target = file(context)
         val tmp = File(context.filesDir, "library.json.tmp")
         tmp.writeText(text)
@@ -158,3 +175,8 @@ fun libraryPlayIntent(context: Context, item: LibraryItem, startOver: Boolean = 
         .putExtra(PlayerActivity.EXTRA_TITLE, item.playTitle)
         .putExtra(PlayerActivity.EXTRA_START_OVER, startOver)
         .putExtra(PlayerActivity.EXTRA_SUBTITLES, SubtitleTrack.listToJson(item.subtitles))
+        .apply {
+            if (item.referer.isNotBlank()) putExtra(PlayerActivity.EXTRA_REFERER, item.referer)
+            if (item.origin.isNotBlank()) putExtra(PlayerActivity.EXTRA_ORIGIN, item.origin)
+            if (item.userAgent.isNotBlank()) putExtra(PlayerActivity.EXTRA_USER_AGENT, item.userAgent)
+        }

@@ -131,6 +131,16 @@ class HistoryStore(context: Context) {
     @Synchronized
     fun remove(url: String) = save(all().filter { it.url != url })
 
+    /** Το ίδιο βίντεο με νέο link (π.χ. ταινία του video club από άλλο site): κρατά τη θέση. */
+    @Synchronized
+    fun moveUrl(oldUrl: String, newUrl: String, referer: String?, origin: String?, userAgent: String?) {
+        val list = all()
+        if (list.none { it.url == oldUrl } || list.any { it.url == newUrl }) return
+        save(list.map {
+            if (it.url == oldUrl) it.copy(url = newUrl, referer = referer, origin = origin, userAgent = userAgent) else it
+        })
+    }
+
     @Synchronized
     fun clear() = save(emptyList())
 

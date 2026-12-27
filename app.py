@@ -45,7 +45,7 @@ except Exception:  # χωρίς drag & drop αν λείπει η βιβλιοθ�
     TkinterDnD = None
 
 APP_NAME = "TVmedia"
-APP_VERSION = "1.6.0"
+APP_VERSION = "1.7.0"
 
 VLC_PACKAGE_ACTIVITY = "org.videolan.vlc/org.videolan.vlc.gui.video.VideoPlayerActivity"
 VLC_PACKAGE_NAME = "org.videolan.vlc"
@@ -55,7 +55,7 @@ VLC_PACKAGE_NAME = "org.videolan.vlc"
 # είναι μικρότερο από αυτό.
 PLAYER_PACKAGE = "com.dprokos.tvmedia"
 PLAYER_ACTIVITY = f"{PLAYER_PACKAGE}/.PlayerActivity"
-PLAYER_VERSION_CODE = 11
+PLAYER_VERSION_CODE = 12
 CHANNELS_MIN_PLAYER = 9  # από αυτή την έκδοση ο player δέχεται λίστα καναλιών
 LIBRARY_MIN_PLAYER = 10  # ... και τη βιβλιοθήκη του video club
 LIBRARY_RESCAN_MS = 30 * 60 * 1000
@@ -750,16 +750,20 @@ def _make_control_handler(app: "CastApp"):
                     app.log(f"[ext] {text}")
                 self._reply(204)
                 return
-            if self.path == "/install":
+            if self.path == "/library/add":  # «Στο Video club» από την επέκταση
                 if not self._origin_allowed():
                     self._reply(403, {"ok": False, "error": "forbidden"})
                     return
-                if app.busy.is_set():
-                    self._reply(409, {"ok": False, "error": "busy"})
+                data = self._read_json()
+                url = str(data.get("url", "")).strip()
+                if not url.lower().startswith(("http://", "https://")) or len(url) > 2000 or "\n" in url:
+                    self._reply(400, {"ok": False, "error": "invalid url"})
                     return
-                target = self._target(self._read_json())
-                app.ui_queue.put(lambda: app.install_player(target))
-                self._reply(200, {"ok": True})
+                clean = lambda key, n: re.sub(r"[\r\n]", " ", str(data.get(key) or "")).strip()[:n]
+                source = {"url": url, "source_title": clean("title", 300), "page": clean("page", 2000),
+                          "referer": clean("referer", 1000), "origin": clean("origin", 1000),
+                          "user_agent": clean("userAgent", 500), "subtitles": clean_subtitles(data.get("subtitles"))}
+                self._reply(*app.add_web_to_library(source))
                 return
             if self.path == "/subtitle":  # υπότιτλοι από την επέκταση στο βίντεο που παίζει
                 if not self._origin_allowed():
@@ -861,6 +865,13 @@ def find_local_subtitles(video_path: str) -> list[str]:
         if same_name or len(videos) == 1:
             found.append(os.path.join(folder, name))
     return found[:10]
+
+
+def library_title(item: dict) -> str:
+    """«Τίτλος (2015)» ή «Σειρά S01E02» για μηνύματα."""
+    if item.get("type") == "episode":
+        return f"{item.get('series') or item.get('title')} S{item.get('season', 0):02d}E{item.get('episode', 0):02d}"
+    return f"{item.get('title')}" + (f" ({item['year']})" if item.get("year") else "")
 
 
 def clean_subtitles(items) -> list[dict]:
@@ -2159,7 +2170,7 @@ class CastApp:
         self.library_window = library_ui.LibraryWindow(
             self.root, get_config=load_config, set_config=update_config, on_scan=self.scan_library,
             language=self._tmdb_language(), icon=resource_path("logo.ico"),
-            enable_clipboard=self._enable_clipboard)
+            enable_clipboard=self._enable_clipboard, on_change=self._library_changed)
         if self._library_scanning:
             self.library_window.set_scanning(True)
 
@@ -2265,15 +2276,51 @@ class CastApp:
             if subs:
                 entry["subtitles"] = self._for_tv(subs)
             items.append(entry)
+        for item in self._library_data.get("web", {}).values():  # από το internet (όχι τα νεκρά link)
+            if item.get("offline"):
+                continue
+            entry = {k: item.get(k) for k in ("id", "type", "title", "year", "overview", "poster", "backdrop",
+                                               "rating", "genres", "added", "series", "series_id",
+                                               "series_overview", "season", "episode", "episode_title", "still",
+                                               "url", "referer", "origin", "user_agent", "subtitles")
+                     if item.get(k) not in (None, "", [])}
+            items.append(entry)
         with self._library_lock:
             self._library_urls.update(urls)
         body = {"items": items}
         version = hashlib.sha1(json.dumps(body, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:12]
         return {"version": version, **body}
 
+    def add_web_to_library(self, source: dict) -> tuple[int, dict]:
+        """Thread (server): link από την επέκταση στο video club. (HTTP status, απάντηση)."""
+        cfg = load_config()
+        try:
+            data, item, result = library.add_web(source, cfg.get("tmdb_key", ""), self._tmdb_language())
+        except library.TmdbError as exc:  # χωρίς TMDB μπαίνει με τον τίτλο της σελίδας
+            self.log(t("lib_tmdb_error", error=exc))
+            data, item, result = library.add_web(source, "", self._tmdb_language())
+        except Exception as exc:
+            self.log(t("lib_web_failed", error=exc))
+            return 500, {"ok": False, "error": str(exc)[:200]}
+        name = library_title(item)
+        self.log(t("lib_web_" + result, title=name))
+        self.ui(self._library_changed, data)
+        return 200, {"ok": True, "result": result, "title": name, "matched": bool(item.get("matched")),
+                     "poster": item.get("poster", ""), "has_key": bool(cfg.get("tmdb_key"))}
+
+    def _library_changed(self, data: dict):
+        """Η βιβλιοθήκη άλλαξε (όχι από σάρωση): παράθυρο + αποστολή στις TV."""
+        self._library_data = data
+        window = self.library_window
+        if window is not None:
+            window.show_library(data)
+        addresses = list(self.tiles)
+        threading.Thread(target=lambda: [self._sync_library_to(a, force=True) for a in addresses],
+                         daemon=True).start()
+
     def _sync_library_to(self, address: str, force: bool = False) -> bool:
         """Thread: στέλνει τη βιβλιοθήκη στην TV αν δεν την έχει ήδη."""
-        if not self._library_data.get("items") and not force:
+        if not self._library_data.get("items") and not self._library_data.get("web") and not force:
             return False
         host = host_of(address)
         with self._library_lock:
