@@ -50,11 +50,13 @@ class ReceiverService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        goForeground()
+        // Σε κινητό/tablet τρέχει μόνο όσο η εφαρμογή είναι ανοιχτή (βλ. TVmediaApp): χωρίς ειδοποίηση.
+        if (Device.isTv(this)) goForeground()
         thread(name = "tvmedia-receiver", isDaemon = true) { serve() }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int =
+        if (Device.isTv(this)) START_STICKY else START_NOT_STICKY
 
     override fun onDestroy() {
         runCatching { server?.close() }
@@ -197,11 +199,14 @@ class ReceiverService : Service() {
         return JSONObject()
             .put("app", "tvmedia")
             .put("name", deviceName())
+            .put("device", if (Device.isTv(this)) "tv" else "mobile")
             .put("version", version)
             .put("channels", ChannelStore.get(applicationContext).version)
             .put("library", LibraryStore.get(applicationContext).version)
             // Χωρίς αυτήν (Android 10+) ο player δεν ανοίγει μόνος του από το παρασκήνιο.
-            .put("overlay", Build.VERSION.SDK_INT < 29 || android.provider.Settings.canDrawOverlays(this))
+            // (σε κινητό ο δέκτης τρέχει μόνο με την εφαρμογή ανοιχτή, οπότε δεν χρειάζεται)
+            .put("overlay", Build.VERSION.SDK_INT < 29 || !Device.isTv(this) ||
+                android.provider.Settings.canDrawOverlays(this))
     }
 
     private fun play(body: String): Pair<Int, JSONObject> {
@@ -223,6 +228,7 @@ class ReceiverService : Service() {
             putExtra(PlayerActivity.EXTRA_LIVE_MIRROR, json.optBoolean(PlayerActivity.EXTRA_LIVE_MIRROR))
             putExtra(PlayerActivity.EXTRA_START_OVER, json.optBoolean(PlayerActivity.EXTRA_START_OVER))
             json.optInt(PlayerActivity.EXTRA_CHANNEL).takeIf { it > 0 }?.let { putExtra(PlayerActivity.EXTRA_CHANNEL, it) }
+            json.optLong(PlayerActivity.EXTRA_POSITION).takeIf { it > 0 }?.let { putExtra(PlayerActivity.EXTRA_POSITION, it) }
         }
         wakeScreen()
         return try {
@@ -292,11 +298,15 @@ class ReceiverService : Service() {
         fun start(context: Context) {
             val intent = Intent(context, ReceiverService::class.java)
             try {
-                if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent)
+                if (Build.VERSION.SDK_INT >= 26 && Device.isTv(context)) context.startForegroundService(intent)
                 else context.startService(intent)
             } catch (e: Exception) {
                 Log.w(TAG, "Could not start receiver", e)
             }
+        }
+
+        fun stop(context: Context) {
+            runCatching { context.stopService(Intent(context, ReceiverService::class.java)) }
         }
     }
 }

@@ -9,6 +9,7 @@ TVmedia - Στέλνει ένα link βίντεο για αναπαραγωγή 
 import hashlib
 import hmac
 import http.server
+import ipaddress
 import json
 import os
 import queue
@@ -45,7 +46,7 @@ except Exception:  # χωρίς drag & drop αν λείπει η βιβλιοθ�
     TkinterDnD = None
 
 APP_NAME = "TVmedia"
-APP_VERSION = "1.7.0"
+APP_VERSION = "1.8.0"
 
 VLC_PACKAGE_ACTIVITY = "org.videolan.vlc/org.videolan.vlc.gui.video.VideoPlayerActivity"
 VLC_PACKAGE_NAME = "org.videolan.vlc"
@@ -55,7 +56,7 @@ VLC_PACKAGE_NAME = "org.videolan.vlc"
 # είναι μικρότερο από αυτό.
 PLAYER_PACKAGE = "com.dprokos.tvmedia"
 PLAYER_ACTIVITY = f"{PLAYER_PACKAGE}/.PlayerActivity"
-PLAYER_VERSION_CODE = 12
+PLAYER_VERSION_CODE = 13
 CHANNELS_MIN_PLAYER = 9  # από αυτή την έκδοση ο player δέχεται λίστα καναλιών
 LIBRARY_MIN_PLAYER = 10  # ... και τη βιβλιοθήκη του video club
 LIBRARY_RESCAN_MS = 30 * 60 * 1000
@@ -980,6 +981,8 @@ class CastApp:
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         self.root.after(100, self._drain_ui_queue)
         self._start_control_server()
+        # Ο server των αρχείων ακούει από την αρχή: έτσι τα κινητά βρίσκουν μόνα τους τον υπολογιστή.
+        threading.Thread(target=self._media, daemon=True).start()
         self._start_tray()
         self._sync_context_menu()
         self.refresh_devices()
@@ -1984,7 +1987,34 @@ class CastApp:
         with self._media_lock:
             if self.media_server is None:
                 self.media_server = MediaServer(secret=self.ipc_token)
+                self.media_server.on_hello = self._device_hello
             return self.media_server
+
+    def _device_hello(self, ip: str):
+        """Thread: κινητό/tablet με TVmedia Player βρήκε μόνο του τον υπολογιστή. Το κρατάμε
+        (όπως μια TV που βρέθηκε με την ανανέωση) και του στέλνουμε αμέσως video club και κανάλια."""
+        try:
+            if not ipaddress.ip_address(ip).is_private:
+                return
+        except ValueError:
+            return
+        info = direct_player_info(ip)
+        if not info or info.get("app") != "tvmedia":
+            return
+        address = f"{ip}:{DEFAULT_ADB_PORT}"
+        name = f"{info.get('name') or ip} · {t('direct_tv_label')}"
+        cfg = load_config()
+        known = dict(cfg.get("known_tvs", {}))
+        # Ίδια συσκευή με άλλη IP (νέα διεύθυνση από το router): φεύγει η παλιά.
+        stale = [a for a, n in known.items() if n == name and a != address]
+        if known.get(address) != name or stale:
+            for old in stale:
+                known.pop(old, None)
+            known[address] = name
+            update_config(known_tvs=known)
+            self.ui(self._rebuild_tiles)
+        self._sync_channels_to(address, force=True)
+        self._sync_library_to(address, force=True)
 
     # ---------- Wake-on-LAN (TV σε βαθιά αδράνεια, με κλειστό WiFi/δίκτυο) ----------
 

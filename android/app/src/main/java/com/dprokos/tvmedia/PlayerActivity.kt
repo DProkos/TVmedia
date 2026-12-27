@@ -21,9 +21,13 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.ui.PlayerView
@@ -56,6 +60,8 @@ class PlayerActivity : Activity() {
     private var mimeType: String? = null
     private var mimeResolved = false
     private var hlsFallbackTried = false
+    /** Κατεβασμένο στο κινητό: παίζει από εκεί (και χωρίς internet). */
+    private var download: Download? = null
     private var resumePositionMs = 0L
     private var resumePlayWhenReady = true
     private var retryCount = 0
@@ -85,6 +91,25 @@ class PlayerActivity : Activity() {
             handler.postDelayed(this, SAVE_INTERVAL_MS)
         }
     }
+    /**
+     * Κάποιοι hardware decoders (π.χ. MiTV) παγώνουν την εικόνα σε ορισμένα streams ενώ ο
+     * ήχος συνεχίζει. Το βλέπουμε από τα καρέ που δεν προχωρούν και ξαναξεκινάμε από το
+     * ίδιο σημείο με τον software decoder του Android.
+     */
+    private var softwareVideo = false
+    private var watchFrames = -1
+    private var watchPositionMs = 0L
+    private var frozenChecks = 0
+    private val codecSelector = MediaCodecSelector { mime, secure, tunneling ->
+        val list = MediaCodecUtil.getDecoderInfos(mime, secure, tunneling)
+        if (softwareVideo && MimeTypes.isVideo(mime)) list.sortedBy { if (it.softwareOnly) 0 else 1 } else list
+    }
+    private val frameWatchTask = object : Runnable {
+        override fun run() {
+            checkFrozenVideo()
+            handler.postDelayed(this, FRAME_WATCH_MS)
+        }
+    }
     private var retryPending = false
     private val retryTask = Runnable {
         retryPending = false
@@ -103,6 +128,20 @@ class PlayerActivity : Activity() {
         subtitlesButton = findViewById(R.id.subtitles_button)
         subtitlesButton.isSelected = true
         subtitlesButton.setOnClickListener { showSubtitlesMenu() }
+        if (Device.isTouch(this)) {
+            findViewById<View>(R.id.back_button).apply {
+                visibility = View.VISIBLE
+                @Suppress("DEPRECATION")
+                setOnClickListener { onBackPressed() }
+            }
+            findViewById<View>(R.id.cast_button).apply {
+                visibility = View.VISIBLE
+                setOnClickListener { castToTv() }
+            }
+            // Λιγότερο περιθώριο στην κορυφή για μικρές οθόνες.
+            val d = resources.displayMetrics.density
+            titleBar.setPadding((24 * d).toInt(), (12 * d).toInt(), (24 * d).toInt(), (32 * d).toInt())
+        }
         playerView.setControllerVisibilityListener(
             PlayerView.ControllerVisibilityListener { visibility ->
                 titleBar.visibility = visibility
@@ -110,6 +149,7 @@ class PlayerActivity : Activity() {
             }
         )
         playerView.requestFocus()
+        if (Device.isTouch(this)) hideSystemBars()
         current = java.lang.ref.WeakReference(this)
         ReceiverService.start(this)
         handleIntent(intent)
@@ -118,6 +158,20 @@ class PlayerActivity : Activity() {
     override fun onDestroy() {
         if (current?.get() === this) current = null
         super.onDestroy()
+    }
+
+    /** Κινητό/tablet: όλη η οθόνη για το βίντεο (οι μπάρες εμφανίζονται με σύρσιμο από την άκρη). */
+    @Suppress("DEPRECATION")
+    private fun hideSystemBars() {
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+            View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+            View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && Device.isTouch(this)) hideSystemBars()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -182,12 +236,19 @@ class PlayerActivity : Activity() {
         if (!noHistory) store.put(entry)
         request = entry
         mimeType = intent.getStringExtra(EXTRA_MIME)
-        mimeResolved = mimeType != null || !needsProbe(url)
+        download = if (noHistory || Device.isTv(this)) null
+            else Downloads.completed(this, intent.getStringExtra(EXTRA_LIBRARY_ID), url)
+        mimeResolved = download != null || mimeType != null || !needsProbe(url)
         hlsFallbackTried = false
+        softwareVideo = false
         retryCount = 0
         resumePlayWhenReady = true
-        resumePositionMs =
-            if (noHistory || intent.getBooleanExtra(EXTRA_START_OVER, false)) 0 else entry.resumePositionMs()
+        val sentPosition = intent.getLongExtra(EXTRA_POSITION, 0)
+        resumePositionMs = when {
+            sentPosition > 0 -> sentPosition
+            noHistory || intent.getBooleanExtra(EXTRA_START_OVER, false) -> 0
+            else -> entry.resumePositionMs()
+        }
 
         findViewById<TextView>(R.id.title).text =
             if (channelNumber > 0) "$channelNumber  ${entry.title}" else entry.title
@@ -216,14 +277,25 @@ class PlayerActivity : Activity() {
             .setReadTimeoutMs(20_000)
             .setDefaultRequestProperties(req.requestHeaders())
         // Τα αρχεία υποτίτλων περνούν από τη ρύθμιση συγχρονισμού (βλ. SubtitleShift).
+        val network = DefaultDataSource.Factory(this, http)
+        // Κινητό/tablet: ό,τι έχει κατέβει διαβάζεται από τη συσκευή (χωρίς να γράφει εδώ ό,τι απλώς παίζει).
+        val upstream = if (Device.isTouch(this)) {
+            CacheDataSource.Factory()
+                .setCache(Downloads.cache(this))
+                .setUpstreamDataSourceFactory(network)
+                .setCacheWriteDataSinkFactory(null)
+        } else {
+            network
+        }
         val dataSources = SubtitleShiftDataSource.Factory(
-            DefaultDataSource.Factory(this, http),
+            upstream,
             isSubtitle = { uri -> request?.subtitles?.any { it.url == uri.toString() } == true },
             offsetMs = { request?.subtitleOffsetMs ?: 0 },
         )
         val mediaSources = DefaultMediaSourceFactory(dataSources)
             .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6))
         val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
+            .setMediaCodecSelector(codecSelector)
         val builder = ExoPlayer.Builder(this, renderers).setMediaSourceFactory(mediaSources)
         if (liveMirror) {
             // Ξεκινά με 1 δευτερόλεπτο buffer αντί για 2,5, ώστε η TV να είναι πιο κοντά στον υπολογιστή.
@@ -254,13 +326,36 @@ class PlayerActivity : Activity() {
         }
         handler.removeCallbacks(saveProgressTask)
         handler.postDelayed(saveProgressTask, SAVE_INTERVAL_MS)
+        watchFrames = -1
+        frozenChecks = 0
+        handler.removeCallbacks(frameWatchTask)
+        handler.postDelayed(frameWatchTask, FRAME_WATCH_MS)
+    }
+
+    private fun checkFrozenVideo() {
+        val p = player ?: return
+        if (softwareVideo || liveMirror || p.videoFormat == null) return
+        val frames = p.videoDecoderCounters?.renderedOutputBufferCount ?: return
+        val position = p.currentPosition
+        val frozen = frames == watchFrames && p.playWhenReady && (
+            (p.playbackState == Player.STATE_READY && position - watchPositionMs >= 1_500) ||
+                (p.playbackState == Player.STATE_BUFFERING && p.totalBufferedDuration > 5_000))
+        frozenChecks = if (frozen) frozenChecks + 1 else 0
+        watchFrames = frames
+        watchPositionMs = position
+        if (frozenChecks >= 3) {
+            softwareVideo = true
+            releasePlayer()
+            startPlayer()
+        }
     }
 
     private fun prepare(p: ExoPlayer, req: HistoryEntry) {
-        val item = MediaItem.Builder()
-            .setUri(req.url)
+        // Κατεβασμένο: η λήψη ξέρει την ποιότητα που κατέβηκε (για HLS) και το αρχικό link.
+        val base = download?.request?.toMediaItem()?.buildUpon()
+            ?: MediaItem.Builder().setUri(req.url).apply { mimeType?.let { setMimeType(it) } }
+        val item = base
             .setMediaMetadata(MediaMetadata.Builder().setTitle(req.title).build())
-            .apply { mimeType?.let { setMimeType(it) } }
             .setSubtitleConfigurations(subtitleConfigurations(req.subtitles))
             .build()
         if (resumePositionMs > 0) p.setMediaItem(item, resumePositionMs) else p.setMediaItem(item)
@@ -495,6 +590,7 @@ class PlayerActivity : Activity() {
 
     private fun releasePlayer() {
         handler.removeCallbacks(saveProgressTask)
+        handler.removeCallbacks(frameWatchTask)
         handler.removeCallbacks(retryTask)
         retryPending = false
         val p = player ?: return
@@ -651,7 +747,8 @@ class PlayerActivity : Activity() {
         if (event.action == KeyEvent.ACTION_DOWN) {
             val controllerVisible = playerView.isControllerFullyVisible
             val handled = when (event.keyCode) {
-                KeyEvent.KEYCODE_BACK -> if (controllerVisible) {
+                // TV: το πρώτο Back κρύβει τα χειριστήρια· σε κινητό βγαίνει κατευθείαν.
+                KeyEvent.KEYCODE_BACK -> if (controllerVisible && Device.isTv(this)) {
                     playerView.hideController()
                     true
                 } else {
@@ -745,6 +842,28 @@ class PlayerActivity : Activity() {
         p.seekTo((p.currentPosition + deltaMs).coerceIn(0, duration))
         playerView.showController()
         return true
+    }
+
+    /** Κινητό/tablet: στέλνει ό,τι παίζει σε TV, από το ίδιο σημείο, και σταματά εδώ. */
+    private fun castToTv() {
+        val req = request ?: return
+        val p = player
+        val live = p?.isCurrentMediaItemLive == true || channelNumber > 0
+        val media = Cast.Media(
+            url = req.url,
+            title = req.title,
+            referer = req.referer,
+            origin = req.origin,
+            userAgent = req.userAgent,
+            mime = mimeType,
+            subtitles = req.subtitles,
+            positionMs = if (live || p == null) 0 else p.currentPosition.coerceAtLeast(0),
+            isLive = live,
+        )
+        Cast.showPicker(this, media) { target ->
+            player?.pause()
+            showMessage(getString(R.string.cast_sent, target.name), autoHideMs = 6_000)
+        }
     }
 
     @Deprecated("Το Android TV στέλνει ακόμα το Back εδώ")
@@ -856,12 +975,17 @@ class PlayerActivity : Activity() {
         }
 
         const val EXTRA_URL = "url"
+        /** Το id της ταινίας στο video club (για να βρει την κατεβασμένη, κι αν άλλαξε το link). */
+        const val EXTRA_LIBRARY_ID = "library_id"
         const val EXTRA_TITLE = "title"
         const val EXTRA_REFERER = "referer"
         const val EXTRA_ORIGIN = "origin"
         const val EXTRA_USER_AGENT = "user_agent"
         const val EXTRA_MIME = "mime"
         const val EXTRA_START_OVER = "start_over"
+        private const val FRAME_WATCH_MS = 2_000L
+        /** Από πού να ξεκινήσει (ms), π.χ. όταν το στέλνει κινητό που το έβλεπε ήδη. */
+        const val EXTRA_POSITION = "position_ms"
         const val EXTRA_LIVE_MIRROR = "live_mirror"
         const val EXTRA_SUBTITLES = "subtitles"
         const val EXTRA_CHANNEL = "channel"
@@ -884,7 +1008,7 @@ class PlayerActivity : Activity() {
         private const val SEEK_BACK_MS = 10_000L
         private const val SEEK_FORWARD_MS = 30_000L
         private const val MAX_NETWORK_RETRIES = 12
-        private const val DEFAULT_USER_AGENT =
+        const val DEFAULT_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 10; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
         private val PROGRESSIVE_EXTENSIONS =
             Regex("\\.(mp4|m4v|mkv|webm|mov|avi|ts|m2ts|mp3|aac|flv|wmv|mpg|mpeg|3gp|vob)$", RegexOption.IGNORE_CASE)

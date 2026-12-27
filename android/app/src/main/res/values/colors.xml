@@ -9,4 +9,7 @@
     <color name="text_muted">#9DB4C0</color>
     <color name="accent_light">#8CC8F8</color>
     <color name="message_bg">#E6101A23</color>
+    <!-- Μόνο για «είναι στο κινητό, παίζει χωρίς internet» -->
+    <color name="offline">#F2B84B</color>
+    <color name="divider">#22313F</color>
 </resources>

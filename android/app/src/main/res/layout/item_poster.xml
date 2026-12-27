@@ -38,4 +38,13 @@
         android:layout_height="match_parent"
         android:background="@drawable/poster_ring"
         android:visibility="invisible" />
+    <!-- Κινητό: κατεβασμένο (παίζει χωρίς internet) -->
+    <View
+        android:id="@+id/poster_offline"
+        android:layout_width="14dp"
+        android:layout_height="14dp"
+        android:layout_gravity="top|end"
+        android:layout_margin="6dp"
+        android:background="@drawable/offline_dot"
+        android:visibility="gone" />
 </FrameLayout>

@@ -9,7 +9,7 @@
 Send videos from your computer to your **Android TV** with one click: video links (m3u8 / mp4), files from your PC, or a whole browser tab.
 
 - **TVmedia** (Windows) sends the video and shows what every TV in the house is playing right now.
-- **TVmedia Player** (Android TV) is a small player (about 1 MB) that plays it. It keeps a history and resumes where you stopped.
+- **TVmedia Player** (Android TV, phones and tablets) is a small player (about 1.4 MB) that plays it. It keeps a history and resumes where you stopped. On a phone or tablet it has its own touch screens, downloads for offline viewing, and can send what you watch to a TV.
 - A **Chrome/Edge extension** finds the videos on the page you're watching and sends them to the TV you choose.
 
 The app, the TV player, the extension and the installer are available in **English and Greek**.
@@ -31,6 +31,7 @@ The app, the TV player, the extension and the installer are available in **Engli
 
 - Windows 10/11
 - Android TV / Google TV on the **same network** as your computer
+- For the player on a phone or tablet: Android 5 or newer (Fire tablets work too)
 - Chrome or Edge 116+ for the extension
 
 ## Installation
@@ -84,6 +85,15 @@ TVmedia must be running for the extension to work. The extension only talks to `
 - Subtitles in the TV's language turn on by themselves. The subtitles button in the controls switches language.
 - **Video club** tab: move through the rows; the top shows the selected title. **OK** plays (continues where you stopped), **Menu** or **long-press OK** gives *Start over*. A series opens its seasons and episodes.
 - **Channels** tab: categories on the left, channels on the right. While watching a channel, **▲ ▼** or **CH+ / CH−** change channel and the **number keys** jump straight to one.
+
+### TVmedia Player on a phone or tablet
+
+Install the same `TVmediaPlayer.apk` on the phone or tablet (allow installing from unknown sources). It finds TVmedia on your PC by itself and gets your video club and channels; the gear at the top right lets you type the PC's IP by hand instead.
+
+- Tabs at the bottom: **Continue**, **Video club**, **Channels**, **Downloads**. A movie opens its page with *Play / Continue*, *Start over*, *Send to TV* and *Download*.
+- **Downloads**: movies and episodes are saved on the device (HLS up to 720p, with their subtitles) and play without internet. A yellow dot marks what's downloaded. Downloads continue in the background and pick up again when you reopen the app.
+- **Send to TV**: from a movie's page or the cast icon while playing. It finds TVs with TVmedia Player (best: plays everything, with subtitles), Chromecast / Google TV and smart TVs with DLNA, and continues from the same point. Some web links that need special headers only play on a TV with TVmedia Player.
+- While playing, the **←** at the top left goes back.
 
 ## Troubleshooting
 

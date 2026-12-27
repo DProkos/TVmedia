@@ -75,12 +75,38 @@ class LibraryCatalog(val version: String, val items: List<LibraryItem>) {
         (movies.map { Poster.Movie(it) to it.added } + series.map { Poster.Show(it) to it.added })
             .sortedByDescending { it.second }.take(limit).map { it.first }
 
-    /** Είδη με τουλάχιστον [min] ταινίες ή σειρές, τα πιο γεμάτα πρώτα. */
+    /**
+     * Ένα είδος ανά ταινία ή σειρά, για να μη γεμίζουν όλες οι σειρές με τα ίδια.
+     * Τα κινούμενα σχέδια πάνε μόνο στα Κινούμενα σχέδια· τα υπόλοιπα στο πρώτο
+     * (κύριο) είδος του TMDB. Αν ένα είδος μείνει με λιγότερα από [min], τα δικά
+     * του περνούν στο επόμενο είδος τους που έχει αρκετά.
+     */
     fun genres(min: Int = 3): List<Pair<String, List<Poster>>> {
-        val map = LinkedHashMap<String, MutableList<Poster>>()
-        movies.forEach { m -> m.genres.forEach { map.getOrPut(it) { mutableListOf() } += Poster.Movie(m) } }
-        series.forEach { s -> s.genres.forEach { map.getOrPut(it) { mutableListOf() } += Poster.Show(s) } }
+        val all = movies.map { Poster.Movie(it) as Poster to it.genres } +
+            series.map { Poster.Show(it) as Poster to it.genres }
+        fun choices(genres: List<String>): List<String> {
+            val animation = genres.firstOrNull { isAnimation(it) }
+            return if (animation != null) listOf(animation) else genres
+        }
+        val pick = all.map { (poster, genres) -> poster to choices(genres) }
+            .filter { it.second.isNotEmpty() }.map { it.first to it.second to 0 }.toMutableList()
+        var map: Map<String, List<Poster>> = emptyMap()
+        repeat(6) {
+            map = pick.groupBy({ (pg, i) -> pg.second[i] }, { (pg, _) -> pg.first })
+            val small = map.filter { it.value.size < min }.keys
+            var moved = false
+            pick.indices.forEach { n ->
+                val (pg, i) = pick[n]
+                if (pg.second[i] in small && i + 1 < pg.second.size) { pick[n] = pg to i + 1; moved = true }
+            }
+            if (!moved) return@repeat
+        }
+        map = pick.groupBy({ (pg, i) -> pg.second[i] }, { (pg, _) -> pg.first })
         return map.filter { it.value.size >= min }.toList().sortedByDescending { it.second.size }
+    }
+
+    private fun isAnimation(genre: String) = genre.lowercase().let {
+        it == "animation" || it.startsWith("κινούμενα") || it.startsWith("κινουμενα")
     }
 
     companion object {
@@ -173,6 +199,7 @@ fun libraryPlayIntent(context: Context, item: LibraryItem, startOver: Boolean = 
     android.content.Intent(context, PlayerActivity::class.java)
         .setData(android.net.Uri.parse(item.url))
         .putExtra(PlayerActivity.EXTRA_TITLE, item.playTitle)
+        .putExtra(PlayerActivity.EXTRA_LIBRARY_ID, item.id)
         .putExtra(PlayerActivity.EXTRA_START_OVER, startOver)
         .putExtra(PlayerActivity.EXTRA_SUBTITLES, SubtitleTrack.listToJson(item.subtitles))
         .apply {

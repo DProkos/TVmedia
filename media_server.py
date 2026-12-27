@@ -15,6 +15,7 @@ import base64
 import hashlib
 import hmac
 import http.server
+import json
 import mimetypes
 import os
 import queue
@@ -188,6 +189,15 @@ def decode_subtitle(data: bytes) -> str:
     return data.decode(codec, errors="replace")
 
 
+def srt_to_vtt(text: str) -> str:
+    """SRT σε WebVTT (το Chromecast δέχεται μόνο WebVTT)."""
+    text = text.lstrip("\ufeff").replace("\r\n", "\n")
+    if text.lstrip().startswith("WEBVTT"):
+        return text
+    text = re.sub(r"(\d\d:\d\d:\d\d),(\d\d\d)", r"\1.\2", text)
+    return "WEBVTT\n\n" + text
+
+
 def local_ip_for(host: str) -> str:
     """Η IP του υπολογιστή στο δίκτυο από το οποίο φαίνεται η TV."""
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
@@ -205,6 +215,9 @@ class MediaServer:
         self._live: dict[str, LiveStream] = {}
         self._texts: dict[str, tuple[bytes, str]] = {}
         self._subfiles: dict[str, str] = {}  # σταθερά link υποτίτλων (video club) -> αρχείο
+        # Κινητό/tablet που βρήκε μόνο του τον υπολογιστή («γεια»): καλείται με την IP του.
+        self.on_hello = None
+        self.name = socket.gethostname()
         self._lock = threading.Lock()
         handler = self._make_handler()
         try:
@@ -346,7 +359,32 @@ class MediaServer:
             def do_GET(self):
                 self._dispatch(send_body=True)
 
+            def do_POST(self):
+                # «Γεια, είμαι εδώ» από TVmedia Player (κινητό/tablet): ο υπολογιστής ελέγχει
+                # την IP από όπου ήρθε (όχι κάτι που γράφει το αίτημα) και της στέλνει το video club.
+                length = min(int(self.headers.get("Content-Length", 0) or 0), 4096)
+                if length:
+                    self.rfile.read(length)
+                if self.path != "/tvmedia/hello" or server.on_hello is None:
+                    self._send_empty(404)
+                    return
+                ip = self.client_address[0]
+                threading.Thread(target=server.on_hello, args=(ip,), daemon=True).start()
+                self._send_json({"ok": True, "app": "tvmedia-pc", "name": server.name})
+
+            def _send_json(self, body: dict):
+                payload = json.dumps(body).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
             def _dispatch(self, send_body: bool):
+                if self.path == "/tvmedia":
+                    # Για να βρίσκουν τα κινητά τον υπολογιστή στο δίκτυο.
+                    self._send_json({"app": "tvmedia-pc", "name": server.name})
+                    return
                 if self.path.startswith("/proxy/"):
                     self._proxy(send_body)
                 elif self.path.startswith("/live/"):
@@ -379,8 +417,13 @@ class MediaServer:
                     self._send_empty(404)
                     return
                 data, mime = item
+                # ?vtt=1: για Chromecast (θέλει WebVTT και CORS).
+                if "vtt=1" in self.path.partition("?")[2] and mime.startswith("application/x-subrip"):
+                    data = srt_to_vtt(data.decode("utf-8", errors="replace")).encode("utf-8")
+                    mime = "text/vtt; charset=utf-8"
                 self.send_response(200)
                 self.send_header("Content-Type", mime)
+                self.send_header("Access-Control-Allow-Origin", "*")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 if send_body:
@@ -508,6 +551,7 @@ class MediaServer:
                 self.send_response(status)
                 self.send_header("Content-Type", mimetypes.guess_type(path)[0] or "application/octet-stream")
                 self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Access-Control-Allow-Origin", "*")
                 self.send_header("Content-Length", str(length))
                 if status == 206:
                     self.send_header("Content-Range", f"bytes {start}-{end}/{size}")

@@ -32,12 +32,25 @@ class LibraryTab(private val activity: Activity, root: View) {
     private var progress: Map<String, Float> = emptyMap()
     private var pendingHero: Poster? = null
     private val heroTask = Runnable { pendingHero?.let { showHero(it) } }
+    /** Κινητό: η μεγάλη εικόνα πάνω δείχνει μια ταινία, με Play· πάτημα ανοίγει τα στοιχεία της. */
+    private val heroPlay: TextView? = root.findViewById(R.id.hero_play)
+    private var heroPoster: Poster? = null
+    /** Κινητό: όσα έχουν κατέβει (κεχριμπαρένιο σημάδι στην αφίσα). */
+    private var downloaded: Set<String> = emptySet()
 
     private class Row(val title: String, val posters: List<Poster>)
 
     init {
         rows.layoutManager = LinearLayoutManager(activity)
         rows.adapter = rowsAdapter
+        root.findViewById<View>(R.id.hero)?.setOnClickListener { heroPoster?.let { open(it) } }
+        heroPlay?.setOnClickListener {
+            when (val p = heroPoster) {
+                is Poster.Movie -> activity.startActivity(libraryPlayIntent(activity, p.item))
+                is Poster.Episode -> activity.startActivity(libraryPlayIntent(activity, p.item))
+                is Poster.Show, null -> p?.let { open(it) }
+            }
+        }
         rows.itemAnimator = null
         pool.setMaxRecycledViews(0, 40)
     }
@@ -47,6 +60,8 @@ class LibraryTab(private val activity: Activity, root: View) {
     fun render() {
         val catalog = LibraryStore.get(activity)
         val history = store.all()
+        downloaded = if (Device.isTouch(activity)) Downloads.all(activity).filter { it.isDone }.map { it.id }.toSet()
+            else emptySet()
         progress = history.associate { it.url to (if (it.isFinished) 1f else it.progress) }
         val list = mutableListOf<Row>()
         // Συνέχισε: ό,τι της βιβλιοθήκης έμεινε στη μέση, πιο πρόσφατα πρώτα.
@@ -91,6 +106,19 @@ class LibraryTab(private val activity: Activity, root: View) {
 
     private fun showHero(poster: Poster) {
         pendingHero = null
+        heroPoster = poster
+        heroPlay?.let { button ->
+            val resume = when (poster) {
+                is Poster.Movie -> store.find(poster.item.url)?.resumePositionMs() ?: 0
+                is Poster.Episode -> store.find(poster.item.url)?.resumePositionMs() ?: 0
+                is Poster.Show -> 0
+            }
+            button.text = when {
+                poster is Poster.Show -> activity.getString(R.string.library_open_series)
+                resume > 0 -> "▶  " + activity.getString(R.string.option_resume, formatTime(resume))
+                else -> "▶  " + activity.getString(R.string.option_play)
+            }
+        }
         val res = activity.resources
         val (title, backdrop, overview, meta) = when (poster) {
             is Poster.Movie -> listOf(poster.item.title, poster.item.backdrop, poster.item.overview,
@@ -130,9 +158,13 @@ class LibraryTab(private val activity: Activity, root: View) {
     // ---------- ενέργειες ----------
 
     private fun open(poster: Poster) {
+        // Κινητό/tablet: πρώτα η οθόνη της ταινίας (Play, Κατέβασμα)· στην TV παίζει αμέσως.
+        val touch = Device.isTouch(activity)
         when (poster) {
-            is Poster.Movie -> activity.startActivity(libraryPlayIntent(activity, poster.item))
-            is Poster.Episode -> activity.startActivity(libraryPlayIntent(activity, poster.item))
+            is Poster.Movie -> activity.startActivity(
+                if (touch) DetailsActivity.intent(activity, poster.item) else libraryPlayIntent(activity, poster.item))
+            is Poster.Episode -> activity.startActivity(
+                if (touch) DetailsActivity.intent(activity, poster.item) else libraryPlayIntent(activity, poster.item))
             is Poster.Show -> activity.startActivity(
                 Intent(activity, SeriesActivity::class.java).putExtra(SeriesActivity.EXTRA_SERIES, poster.series.id)
             )
@@ -154,6 +186,10 @@ class LibraryTab(private val activity: Activity, root: View) {
                 { activity.startActivity(libraryPlayIntent(activity, item, startOver = true)) }
         } else {
             choices += activity.getString(R.string.option_play) to { activity.startActivity(libraryPlayIntent(activity, item)) }
+        }
+        if (Device.isTouch(activity)) {
+            choices += DownloadUi.buttonLabel(activity, Downloads.get(activity, item.id)) to
+                { DownloadUi.action(activity, item) { } }
         }
         AlertDialog.Builder(activity, R.style.Theme_TVmedia_Dialog)
             .setTitle(item.playTitle)
@@ -221,6 +257,7 @@ class LibraryTab(private val activity: Activity, root: View) {
             private val title: TextView = view.findViewById(R.id.poster_title)
             private val bar: View = view.findViewById(R.id.poster_progress)
             private val ring: View = view.findViewById(R.id.poster_ring)
+            private val offline: View = view.findViewById(R.id.poster_offline)
 
             init {
                 view.outlineProvider = object : ViewOutlineProvider() {
@@ -276,6 +313,13 @@ class LibraryTab(private val activity: Activity, root: View) {
                 val done = playUrl?.let { progress[it] } ?: 0f
                 bar.layoutParams = bar.layoutParams.apply { width = ((112 * density) * done).toInt() }
                 bar.visibility = if (done > 0f) View.VISIBLE else View.GONE
+                val id = when (poster) {
+                    is Poster.Movie -> poster.item.id
+                    is Poster.Episode -> poster.item.id
+                    is Poster.Show -> null
+                }
+                val anyEpisode = poster is Poster.Show && poster.series.episodes.any { it.id in downloaded }
+                offline.visibility = if (id in downloaded || anyEpisode) View.VISIBLE else View.GONE
             }
         }
     }

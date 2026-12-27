@@ -33,6 +33,18 @@
         android:paddingBottom="40dp"
         android:visibility="gone">
 
+        <!-- Κινητό/tablet: βελάκι επιστροφής -->
+        <ImageButton
+            android:id="@+id/back_button"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="-12dp"
+            android:layout_marginEnd="8dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/back"
+            android:src="@drawable/ic_back"
+            android:visibility="gone" />
+
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
@@ -58,6 +70,17 @@
             android:textColor="@color/text_muted"
             android:textSize="16sp" />
         </LinearLayout>
+
+        <!-- Κινητό/tablet: στείλε στην TV -->
+        <ImageButton
+            android:id="@+id/cast_button"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="12dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/cast_button"
+            android:src="@drawable/ic_cast"
+            android:visibility="gone" />
 
         <!-- Υπότιτλοι: αυτόματος / χειροκίνητος συγχρονισμός, ανοιχτοί/κλειστοί -->
         <TextView

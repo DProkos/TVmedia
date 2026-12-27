@@ -41,6 +41,17 @@
             android:fontFamily="sans-serif-condensed"
             android:textColor="@color/text_muted"
             android:textSize="16sp" />
+
+        <ImageView
+            android:id="@+id/settings_button"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/pc_settings"
+            android:padding="10dp"
+            android:src="@drawable/ic_settings"
+            android:tint="@color/text_muted"
+            android:visibility="gone" />
     </LinearLayout>
 
     <!-- Καρτέλες: ιστορικό / κανάλια -->
@@ -68,6 +79,13 @@
             style="@style/HomeTab"
             android:layout_marginStart="8dp"
             android:text="@string/tab_channels" />
+
+        <TextView
+            android:id="@+id/tab_downloads"
+            style="@style/HomeTab"
+            android:layout_marginStart="8dp"
+            android:text="@string/tab_downloads"
+            android:visibility="gone" />
     </LinearLayout>
 
     <FrameLayout
@@ -115,6 +133,7 @@
             android:orientation="vertical">
 
             <LinearLayout
+                android:id="@+id/hero_text"
                 android:layout_width="560dp"
                 android:layout_height="128dp"
                 android:orientation="vertical">
@@ -181,6 +200,7 @@
             android:textSize="40sp" />
 
         <TextView
+            android:id="@+id/library_empty_body"
             android:layout_width="660dp"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
@@ -219,6 +239,7 @@
         </ScrollView>
 
         <TextView
+            android:id="@+id/keys_hint_view"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
@@ -299,6 +320,7 @@
         </LinearLayout>
 
         <TextView
+            android:id="@+id/channels_hint_view"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
@@ -332,6 +354,49 @@
             android:text="@string/channels_empty_body"
             android:textColor="@color/text_muted"
             android:textSize="21sp" />
+    </LinearLayout>
+
+    <!-- Λήψεις (μόνο tablet σε οριζόντια θέση· η TV δεν κατεβάζει) -->
+    <LinearLayout
+        android:id="@+id/downloads_section"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/downloads_free"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:textColor="@color/text_muted"
+            android:textSize="14sp" />
+
+        <ScrollView
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/downloads_list"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </ScrollView>
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/downloads_empty"
+        style="@style/TouchEmpty">
+
+        <TextView
+            style="@style/TouchEmptyTitle"
+            android:text="@string/downloads_empty_title" />
+
+        <TextView
+            style="@style/TouchEmptyBody"
+            android:text="@string/downloads_empty_body" />
     </LinearLayout>
     </FrameLayout>
 </LinearLayout>

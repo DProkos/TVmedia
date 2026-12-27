@@ -16,10 +16,15 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.text.format.Formatter
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.offline.Download
+import androidx.media3.exoplayer.offline.DownloadManager
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import java.net.Inet4Address
@@ -29,6 +34,7 @@ import java.net.NetworkInterface
  * Αρχική οθόνη, με δύο καρτέλες: το ιστορικό (για να συνεχίζεις βίντεο από εκεί που
  * σταμάτησες) και τα κανάλια που οργανώνεις στο TVmedia του υπολογιστή.
  */
+@androidx.annotation.OptIn(UnstableApi::class)
 class MainActivity : Activity() {
     private lateinit var store: HistoryStore
     private lateinit var list: LinearLayout
@@ -40,6 +46,29 @@ class MainActivity : Activity() {
     private lateinit var tabHistory: TextView
     private lateinit var tabChannels: TextView
     private lateinit var tabLibrary: TextView
+    private lateinit var tabDownloads: TextView
+    private lateinit var downloadsSection: View
+    private lateinit var downloadsEmpty: View
+    private lateinit var downloadsList: LinearLayout
+    private var downloadsCount = 0
+    private val downloadsTick = object : Runnable {
+        override fun run() {
+            if (tab != TAB_DOWNLOADS) return
+            renderDownloads()
+            if (Downloads.all(this@MainActivity).any { it.isActive }) grid.postDelayed(this, 1_000)
+        }
+    }
+    private val downloadsListener = object : DownloadManager.Listener {
+        override fun onDownloadChanged(manager: DownloadManager, download: Download, finalException: Exception?) {
+            grid.removeCallbacks(downloadsTick)
+            grid.post(downloadsTick)
+        }
+
+        override fun onDownloadRemoved(manager: DownloadManager, download: Download) {
+            grid.removeCallbacks(downloadsTick)
+            grid.post(downloadsTick)
+        }
+    }
     private lateinit var librarySection: View
     private lateinit var libraryEmpty: View
     private lateinit var libraryTab: LibraryTab
@@ -61,6 +90,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Device.lockListOrientation(this)
         setContentView(R.layout.activity_main)
         store = HistoryStore(this)
         list = findViewById(R.id.list)
@@ -73,6 +103,10 @@ class MainActivity : Activity() {
         tabHistory = findViewById(R.id.tab_history)
         tabChannels = findViewById(R.id.tab_channels)
         tabLibrary = findViewById(R.id.tab_library)
+        tabDownloads = findViewById(R.id.tab_downloads)
+        downloadsSection = findViewById(R.id.downloads_section)
+        downloadsEmpty = findViewById(R.id.downloads_empty)
+        downloadsList = findViewById(R.id.downloads_list)
         librarySection = findViewById(R.id.library_section)
         libraryEmpty = findViewById(R.id.library_empty)
         libraryTab = LibraryTab(this, librarySection)
@@ -80,21 +114,69 @@ class MainActivity : Activity() {
         channelsEmpty = findViewById(R.id.channels_empty)
         categoriesView = findViewById(R.id.categories)
         grid = findViewById(R.id.channel_grid)
-        grid.layoutManager = GridLayoutManager(this, COLUMNS)
+        grid.layoutManager = GridLayoutManager(this, columns())
         grid.adapter = adapter
         grid.itemAnimator = null
-        for ((view, which) in listOf(tabHistory to TAB_HISTORY, tabLibrary to TAB_LIBRARY, tabChannels to TAB_CHANNELS)) {
+        val touch = Device.isTouch(this)
+        if (touch) {
+            // Κινητό/tablet: καρτέλα λήψεων, οδηγίες για αφή (όχι για τηλεχειριστήριο).
+            tabDownloads.visibility = View.VISIBLE
+            // Εικονίδια της κάτω μπάρας στο χρώμα του κειμένου (μπλε η τρέχουσα).
+            if (Build.VERSION.SDK_INT >= 23) {
+                for (t in listOf(tabHistory, tabLibrary, tabChannels, tabDownloads)) {
+                    t.compoundDrawableTintList = resources.getColorStateList(R.color.bottom_tab, theme)
+                }
+            }
+            findViewById<TextView>(R.id.tv_address).visibility = View.GONE
+            // Tablet οριζόντια: το κείμενο πάνω από τις αφίσες παίρνει όσο ύψος χρειάζεται
+            // (με σταθερό ύψος, μεγάλα γράμματα έπεφταν πάνω στην πρώτη σειρά).
+            findViewById<View>(R.id.hero_text)?.let { box ->
+                box.layoutParams = box.layoutParams.apply { height = ViewGroup.LayoutParams.WRAP_CONTENT }
+                box.setPadding(0, 0, 0, (12 * resources.displayMetrics.density).toInt())
+                findViewById<TextView>(R.id.hero_overview)?.setLines(2) // σταθερό ύψος: δεν «χοροπηδούν» οι σειρές
+            }
+            findViewById<View>(R.id.settings_button).apply {
+                visibility = View.VISIBLE
+                setOnClickListener { showPcDialog() }
+            }
+            findViewById<TextView>(R.id.keys_hint_view).setText(R.string.touch_hint)
+            findViewById<TextView>(R.id.channels_hint_view).setText(R.string.channels_touch_hint)
+            findViewById<TextView>(R.id.library_empty_body).setText(R.string.library_touch_empty_body)
+        }
+        val tabs = listOf(tabHistory to TAB_HISTORY, tabLibrary to TAB_LIBRARY, tabChannels to TAB_CHANNELS) +
+            (if (touch) listOf(tabDownloads to TAB_DOWNLOADS) else emptyList())
+        for ((view, which) in tabs) {
             view.setOnFocusChangeListener { _, hasFocus -> if (hasFocus && keyPressed) showTab(which) }
             view.setOnClickListener { showTab(which) }
         }
         category = prefs.getString("category", null) ?: ChannelCatalog.ALL
         tab = prefs.getString("tab", null) ?: TAB_HISTORY
+        if (tab == TAB_DOWNLOADS && !touch) tab = TAB_HISTORY
+        intent.getStringExtra(EXTRA_TAB)?.let { if (touch) tab = it }
         ReceiverService.start(this)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // Από την ειδοποίηση λήψης: ανοίγει τις λήψεις.
+        intent.getStringExtra(EXTRA_TAB)?.let { if (Device.isTouch(this)) showTab(it) }
+    }
+
+    /** Στήλες καναλιών: 4 στην TV, όσες χωρούν (κάρτες ~160dp) σε κινητό/tablet. */
+    private fun columns(): Int {
+        if (Device.isTv(this)) return COLUMNS
+        val metrics = resources.displayMetrics
+        val widthDp = metrics.widthPixels / metrics.density
+        val portrait = metrics.heightPixels > metrics.widthPixels
+        val available = widthDp - (if (portrait) 24 else 96 + 230)
+        return (available / 165).toInt().coerceIn(2, 8)
     }
 
     override fun onPause() {
         ChannelStore.onChanged = null
         LibraryStore.onChanged = null
+        if (Device.isTouch(this)) Downloads.removeListener(this, downloadsListener)
+        grid.removeCallbacks(downloadsTick)
         super.onPause()
     }
 
@@ -106,6 +188,11 @@ class MainActivity : Activity() {
         tabHistory.isSelected = which == TAB_HISTORY
         tabChannels.isSelected = which == TAB_CHANNELS
         tabLibrary.isSelected = which == TAB_LIBRARY
+        tabDownloads.isSelected = which == TAB_DOWNLOADS
+        if (which == TAB_DOWNLOADS) {
+            grid.removeCallbacks(downloadsTick)
+            grid.post(downloadsTick)
+        }
         applyVisibility()
     }
 
@@ -120,6 +207,122 @@ class MainActivity : Activity() {
         channelsEmpty.visibility = if (channels && !hasChannels) View.VISIBLE else View.GONE
         librarySection.visibility = if (library && !libraryTab.isEmpty) View.VISIBLE else View.GONE
         libraryEmpty.visibility = if (library && libraryTab.isEmpty) View.VISIBLE else View.GONE
+        val downloads = tab == TAB_DOWNLOADS
+        downloadsSection.visibility = if (downloads && downloadsCount > 0) View.VISIBLE else View.GONE
+        downloadsEmpty.visibility = if (downloads && downloadsCount == 0) View.VISIBLE else View.GONE
+    }
+
+    // ---------- Υπολογιστής (κινητό/tablet) ----------
+
+    private fun showPcDialog() {
+        val view = LayoutInflater.from(this).inflate(R.layout.dialog_pc, null)
+        val mode = view.findViewById<android.widget.RadioGroup>(R.id.pc_mode)
+        val ipField = view.findViewById<android.widget.EditText>(R.id.pc_ip)
+        val status = view.findViewById<TextView>(R.id.pc_status)
+        mode.check(if (PcLink.isManual(this)) R.id.pc_manual else R.id.pc_auto)
+        ipField.setText(PcLink.manualIp(this).ifBlank { PcLink.lastPc(this)?.ip ?: "" })
+        ipField.isEnabled = PcLink.isManual(this)
+        mode.setOnCheckedChangeListener { _, id -> ipField.isEnabled = id == R.id.pc_manual }
+        status.text = PcLink.lastPc(this)?.let { getString(R.string.pc_last, it.name, it.ip) } ?: getString(R.string.pc_never)
+        val dialog = AlertDialog.Builder(this, R.style.Theme_TVmedia_Dialog)
+            .setTitle(R.string.pc_title)
+            .setView(view)
+            .setPositiveButton(R.string.pc_connect, null)
+            .setNegativeButton(R.string.pc_close, null)
+            .create()
+        dialog.setOnShowListener {
+            val connect = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            connect.setOnClickListener {
+                val manual = mode.checkedRadioButtonId == R.id.pc_manual
+                val ip = ipField.text.toString().trim()
+                if (manual && !PcLink.isValidIp(ip)) {
+                    status.setText(R.string.pc_bad_ip)
+                    return@setOnClickListener
+                }
+                PcLink.save(this, manual, ip)
+                status.setText(R.string.pc_searching)
+                connect.isEnabled = false
+                PcLink.connect(this) { pc ->
+                    connect.isEnabled = true
+                    status.text = when {
+                        pc != null -> getString(R.string.pc_connected, pc.name, pc.ip)
+                        manual -> getString(R.string.pc_not_found_manual, ip)
+                        else -> getString(R.string.pc_not_found)
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    // ---------- Λήψεις (κινητό/tablet) ----------
+
+    private fun renderDownloads() {
+        val items = Downloads.all(this)
+        val changed = items.size != downloadsCount || downloadsList.childCount != items.size
+        downloadsCount = items.size
+        findViewById<TextView>(R.id.downloads_free).text =
+            getString(R.string.download_free, Formatter.formatShortFileSize(this, Downloads.freeBytes(this)))
+        if (changed) {
+            downloadsList.removeAllViews()
+            val inflater = LayoutInflater.from(this)
+            items.forEach { downloadsList.addView(inflater.inflate(R.layout.item_download, downloadsList, false)) }
+        }
+        val density = resources.displayMetrics.density
+        items.forEachIndexed { i, d ->
+            val row = downloadsList.getChildAt(i) ?: return@forEachIndexed
+            row.findViewById<TextView>(R.id.download_title).text = d.title
+            row.findViewById<TextView>(R.id.download_note).apply {
+                text = DownloadUi.note(this@MainActivity, d)
+                @Suppress("DEPRECATION")
+                setTextColor(resources.getColor(if (d.isDone) R.color.offline else R.color.text_muted))
+            }
+            val bar = row.findViewById<android.widget.ProgressBar>(R.id.download_bar)
+            bar.visibility = if (d.isActive) View.VISIBLE else View.GONE
+            bar.progress = (d.percent * 10).toInt()
+            val poster = row.findViewById<ImageView>(R.id.download_poster)
+            if (poster.tag != d.poster) {
+                poster.tag = d.poster
+                ImageLoader.load(poster, d.poster, (54 * density).toInt(), (81 * density).toInt()) { }
+            }
+            row.setOnClickListener { openDownload(d) }
+            row.setOnLongClickListener {
+                downloadOptions(d)
+                true
+            }
+        }
+        applyVisibility()
+    }
+
+    private fun openDownload(d: Downloads.Item) {
+        if (!d.isDone) return downloadOptions(d)
+        val item = LibraryStore.get(this).items.firstOrNull { it.id == d.id }
+        startActivity(
+            if (item != null) libraryPlayIntent(this, item)
+            else Intent(this, PlayerActivity::class.java).setData(Uri.parse(d.url))
+                .putExtra(PlayerActivity.EXTRA_TITLE, d.title)
+                .putExtra(PlayerActivity.EXTRA_LIBRARY_ID, d.id)
+        )
+    }
+
+    private fun downloadOptions(d: Downloads.Item) {
+        val options = mutableListOf<Pair<String, () -> Unit>>()
+        if (d.isDone) options += getString(R.string.option_play) to { openDownload(d) }
+        val item = LibraryStore.get(this).items.firstOrNull { it.id == d.id }
+        if (d.isFailed && item != null) {
+            options += getString(R.string.download_retry) to { DownloadUi.action(this, item) { renderDownloads() } }
+        }
+        options += (if (d.isActive) getString(R.string.download_cancel) else getString(R.string.download_remove)) to {
+            if (d.isDone) DownloadUi.confirmRemove(this, d.id, d.title) { renderDownloads() }
+            else {
+                Downloads.remove(this, d.id)
+                renderDownloads()
+            }
+        }
+        AlertDialog.Builder(this, R.style.Theme_TVmedia_Dialog)
+            .setTitle(d.title)
+            .setItems(options.map { it.first }.toTypedArray()) { _, which -> options[which].second() }
+            .show()
     }
 
     // ---------- Κανάλια ----------
@@ -132,6 +335,8 @@ class MainActivity : Activity() {
         val inflater = LayoutInflater.from(this)
         for (name in categories) {
             val item = inflater.inflate(R.layout.item_category, categoriesView, false) as TextView
+            Device.asChip(item, categoriesView)
+            item.setOnClickListener { showCategory(name) }
             item.tag = name
             item.text = when (name) {
                 ChannelCatalog.FAVORITES -> getString(R.string.channels_favorites)
@@ -237,7 +442,7 @@ class MainActivity : Activity() {
                 view.setOnKeyListener { _, keyCode, event ->
                     // Αριστερά από την πρώτη στήλη: πίσω στην κατηγορία (όχι σε όποια είναι δίπλα).
                     if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT && event.action == KeyEvent.ACTION_DOWN &&
-                        bindingAdapterPosition % COLUMNS == 0
+                        bindingAdapterPosition % ((grid.layoutManager as GridLayoutManager).spanCount) == 0
                     ) {
                         focusSelectedCategory()
                         true
@@ -287,12 +492,20 @@ class MainActivity : Activity() {
         renderChannels()
         libraryTab.render()
         render()
+        if (Device.isTouch(this)) {
+            Downloads.addListener(this, downloadsListener)
+            renderDownloads()
+            // Λέει «γεια» στον υπολογιστή: στέλνει αμέσως ό,τι νέο έχει (video club, κανάλια).
+            PcLink.connect(this)
+            Downloads.resumePending(this)
+        }
         // Άδειο ιστορικό: ανοίγει το video club ή τα κανάλια, αν υπάρχουν.
         if (!prefs.contains("tab") || (tab == TAB_HISTORY && historyCount == 0)) {
             tab = when {
                 historyCount > 0 -> TAB_HISTORY
                 !libraryTab.isEmpty -> TAB_LIBRARY
                 catalog.channels.isNotEmpty() -> TAB_CHANNELS
+                Device.isTouch(this) && downloadsCount > 0 -> TAB_DOWNLOADS
                 else -> TAB_HISTORY
             }
         }
@@ -318,7 +531,8 @@ class MainActivity : Activity() {
             showTab(tab)
             if (focusInGrid) focusGrid(adapter.positionOf(ChannelStore.lastChannel))
         }
-        askOverlayPermission()
+        // Σε κινητό ο δέκτης τρέχει μόνο με την εφαρμογή ανοιχτή: δεν χρειάζεται η άδεια.
+        if (Device.isTv(this)) askOverlayPermission()
     }
 
     private fun render() {
@@ -439,11 +653,13 @@ class MainActivity : Activity() {
         null
     }
 
-    private companion object {
-        var overlayAsked = false
+    companion object {
+        const val EXTRA_TAB = "tab"
+        private var overlayAsked = false
         const val TAB_HISTORY = "history"
         const val TAB_CHANNELS = "channels"
         const val TAB_LIBRARY = "library"
+        const val TAB_DOWNLOADS = "downloads"
         const val COLUMNS = 4
     }
 }

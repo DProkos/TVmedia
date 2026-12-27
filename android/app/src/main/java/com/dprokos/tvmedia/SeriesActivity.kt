@@ -22,6 +22,7 @@ class SeriesActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Device.lockListOrientation(this)
         setContentView(R.layout.activity_series)
         store = HistoryStore(this)
         seasonsView = findViewById(R.id.seasons)
@@ -65,12 +66,13 @@ class SeriesActivity : Activity() {
         val inflater = LayoutInflater.from(this)
         for (number in s.seasons) {
             val item = inflater.inflate(R.layout.item_category, seasonsView, false) as TextView
+            Device.asChip(item, seasonsView)
             item.text = if (number == 0) getString(R.string.library_episodes, s.episodes.count { it.season == 0 })
                 else getString(R.string.library_season, number)
             item.isSelected = number == season
             item.tag = number
-            item.setOnFocusChangeListener { _, hasFocus ->
-                if (hasFocus && season != number) {
+            val select = {
+                if (season != number) {
                     season = number
                     for (i in 0 until seasonsView.childCount) {
                         seasonsView.getChildAt(i).isSelected = seasonsView.getChildAt(i).tag == number
@@ -78,6 +80,8 @@ class SeriesActivity : Activity() {
                     renderEpisodes(s, focus = false)
                 }
             }
+            item.setOnFocusChangeListener { _, hasFocus -> if (hasFocus) select() }
+            item.setOnClickListener { select() }
             item.setOnKeyListener { _, keyCode, event ->
                 if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && event.action == KeyEvent.ACTION_DOWN) {
                     episodesView.getChildAt(0)?.requestFocus()
@@ -118,7 +122,17 @@ class SeriesActivity : Activity() {
                 v.animate().scaleX(scale).scaleY(scale).setDuration(120).start()
                 if (hasFocus) focusedUrl = episode.url
             }
-            row.setOnClickListener { play(episode, startOver = false) }
+            row.setOnClickListener {
+                if (Device.isTouch(this)) startActivity(DetailsActivity.intent(this, episode))
+                else play(episode, startOver = false)
+            }
+            // Κατεβασμένο: ένα ✓ δίπλα στον τίτλο (κινητό/tablet).
+            if (Device.isTouch(this) && Downloads.get(this, episode.id)?.isDone == true) {
+                val mark = android.text.SpannableString("  ●")
+                @Suppress("DEPRECATION")
+                mark.setSpan(android.text.style.ForegroundColorSpan(resources.getColor(R.color.offline)), 0, mark.length, 0)
+                row.findViewById<TextView>(R.id.episode_title).append(mark)
+            }
             row.setOnLongClickListener {
                 options(episode)
                 true
@@ -140,7 +154,7 @@ class SeriesActivity : Activity() {
             }
             episodesView.addView(row)
         }
-        if (focus) {
+        if (focus && Device.isTv(this)) {
             val index = episodes.indexOfFirst { it.url == focusedUrl }.coerceAtLeast(0)
             episodesView.post { episodesView.getChildAt(index)?.requestFocus() }
         }
@@ -159,6 +173,10 @@ class SeriesActivity : Activity() {
             choices += getString(R.string.option_start_over) to { play(episode, true) }
         } else {
             choices += getString(R.string.option_play) to { play(episode, true) }
+        }
+        if (Device.isTouch(this)) {
+            choices += DownloadUi.buttonLabel(this, Downloads.get(this, episode.id)) to
+                { DownloadUi.action(this, episode) { renderEpisodes(series ?: return@action, focus = false) } }
         }
         AlertDialog.Builder(this, R.style.Theme_TVmedia_Dialog)
             .setTitle(episode.playTitle)

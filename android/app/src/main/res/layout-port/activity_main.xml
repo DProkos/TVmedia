@@ -1,0 +1,352 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Κινητό / tablet σε κάθετη θέση: ίδιες καρτέλες με την TV, για αφή. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/navy"
+    android:orientation="vertical"
+    android:paddingTop="14dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp">
+
+        <ImageView
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:contentDescription="@null"
+            android:src="@drawable/logo" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:layout_weight="1"
+            android:fontFamily="sans-serif-medium"
+            android:text="@string/app_name"
+            android:textColor="@color/text"
+            android:textSize="18sp" />
+
+        <TextView
+            android:id="@+id/tv_address"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textColor="@color/text_muted"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <ImageView
+            android:id="@+id/settings_button"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/pc_settings"
+            android:padding="10dp"
+            android:src="@drawable/ic_settings"
+            android:tint="@color/text_muted"
+            android:visibility="gone" />
+    </LinearLayout>
+
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="8dp"
+        android:layout_weight="1">
+
+        <!-- Video club: στοιχεία της πρώτης ταινίας πάνω, σειρές με αφίσες από κάτω -->
+        <LinearLayout
+            android:id="@+id/library_section"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <FrameLayout
+                android:id="@+id/hero"
+                android:layout_width="match_parent"
+                android:layout_height="226dp"
+                android:foreground="?android:attr/selectableItemBackground">
+
+                <ImageView
+                    android:id="@+id/hero_backdrop"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:contentDescription="@null"
+                    android:scaleType="centerCrop" />
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/hero_scrim_bottom" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="bottom"
+                    android:orientation="vertical"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    android:paddingBottom="14dp">
+
+                    <TextView
+                        android:id="@+id/hero_title"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:fontFamily="sans-serif-medium"
+                        android:maxLines="1"
+                        android:textColor="@color/text"
+                        android:textSize="22sp" />
+
+                    <TextView
+                        android:id="@+id/hero_meta"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:fontFamily="sans-serif-condensed"
+                        android:maxLines="1"
+                        android:textColor="@color/accent_light"
+                        android:textSize="14sp" />
+
+                    <TextView
+                        android:id="@+id/hero_overview"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:visibility="gone" />
+
+                    <TextView
+                        android:id="@+id/hero_play"
+                        android:layout_width="wrap_content"
+                        android:layout_height="40dp"
+                        android:layout_marginTop="10dp"
+                        android:background="@drawable/hero_play_bg"
+                        android:fontFamily="sans-serif-medium"
+                        android:gravity="center"
+                        android:paddingStart="18dp"
+                        android:paddingEnd="20dp"
+                        android:textColor="#FFFFFF"
+                        android:textSize="15sp" />
+                </LinearLayout>
+            </FrameLayout>
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/library_rows"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_marginStart="4dp"
+                android:layout_marginTop="6dp"
+                android:layout_weight="1"
+                android:scrollbars="none" />
+        </LinearLayout>
+
+        <!-- Άδειο video club -->
+        <LinearLayout
+            android:id="@+id/library_empty"
+            style="@style/TouchEmpty">
+
+            <TextView
+                style="@style/TouchEmptyTitle"
+                android:text="@string/library_empty_title" />
+
+            <TextView
+                android:id="@+id/library_empty_body"
+                style="@style/TouchEmptyBody"
+                android:text="@string/library_touch_empty_body" />
+        </LinearLayout>
+
+        <!-- Ιστορικό -->
+        <LinearLayout
+            android:id="@+id/content"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="vertical"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp">
+
+            <ScrollView
+                android:id="@+id/scroll"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/list"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+            </ScrollView>
+
+            <TextView
+                android:id="@+id/keys_hint_view"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:layout_marginBottom="10dp"
+                android:text="@string/touch_hint"
+                android:textColor="@color/text_muted"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <!-- Κενό ιστορικό -->
+        <LinearLayout
+            android:id="@+id/empty"
+            style="@style/TouchEmpty">
+
+            <TextView
+                style="@style/TouchEmptyTitle"
+                android:text="@string/empty_title" />
+
+            <TextView
+                style="@style/TouchEmptyBody"
+                android:text="@string/history_touch_empty" />
+        </LinearLayout>
+
+        <!-- Κανάλια: κατηγορίες σε μια σειρά πάνω, κανάλια από κάτω -->
+        <LinearLayout
+            android:id="@+id/channels_section"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <HorizontalScrollView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:clipToPadding="false"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/categories"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal" />
+            </HorizontalScrollView>
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/channel_grid"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:clipToPadding="false"
+                android:paddingStart="6dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="6dp"
+                android:paddingBottom="12dp"
+                android:scrollbars="none" />
+
+            <TextView
+                android:id="@+id/channels_hint_view"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:layout_marginBottom="10dp"
+                android:text="@string/channels_touch_hint"
+                android:textColor="@color/text_muted"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <!-- Χωρίς κανάλια -->
+        <LinearLayout
+            android:id="@+id/channels_empty"
+            style="@style/TouchEmpty">
+
+            <TextView
+                style="@style/TouchEmptyTitle"
+                android:text="@string/channels_empty_title" />
+
+            <TextView
+                style="@style/TouchEmptyBody"
+                android:text="@string/library_touch_empty_body" />
+        </LinearLayout>
+
+        <!-- Λήψεις -->
+        <LinearLayout
+            android:id="@+id/downloads_section"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="vertical"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/downloads_free"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:layout_marginBottom="8dp"
+                android:textColor="@color/text_muted"
+                android:textSize="13sp" />
+
+            <ScrollView
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/downloads_list"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+            </ScrollView>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/downloads_empty"
+            style="@style/TouchEmpty">
+
+            <TextView
+                style="@style/TouchEmptyTitle"
+                android:text="@string/downloads_empty_title" />
+
+            <TextView
+                style="@style/TouchEmptyBody"
+                android:text="@string/downloads_empty_body" />
+        </LinearLayout>
+    </FrameLayout>
+    <!-- Καρτέλες κάτω, εκεί που φτάνει ο αντίχειρας -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/divider" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/navy"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/tab_history"
+            style="@style/BottomTab"
+            android:drawableTop="@drawable/ic_tab_history"
+            android:text="@string/tab_continue_short" />
+
+        <TextView
+            android:id="@+id/tab_library"
+            style="@style/BottomTab"
+            android:drawableTop="@drawable/ic_tab_club"
+            android:text="@string/tab_library" />
+
+        <TextView
+            android:id="@+id/tab_channels"
+            style="@style/BottomTab"
+            android:drawableTop="@drawable/ic_tab_channels"
+            android:text="@string/tab_channels" />
+
+        <TextView
+            android:id="@+id/tab_downloads"
+            style="@style/BottomTab"
+            android:drawableTop="@drawable/ic_tab_downloads"
+            android:text="@string/tab_downloads" />
+    </LinearLayout>
+</LinearLayout>
