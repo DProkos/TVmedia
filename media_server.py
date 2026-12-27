@@ -21,6 +21,7 @@ import os
 import queue
 import re
 import secrets
+import shutil
 import socket
 import sys
 import threading
@@ -217,6 +218,9 @@ class MediaServer:
         self._subfiles: dict[str, str] = {}  # σταθερά link υποτίτλων (video club) -> αρχείο
         # Κινητό/tablet που βρήκε μόνο του τον υπολογιστή («γεια»): καλείται με την IP του.
         self.on_hello = None
+        # Το APK του TVmedia Player (για να ενημερώνονται μόνα τους τα κινητά/tablet) και η έκδοσή του.
+        self.player_apk: str | None = None
+        self.player_version = 0
         self.name = socket.gethostname()
         self._lock = threading.Lock()
         handler = self._make_handler()
@@ -370,7 +374,8 @@ class MediaServer:
                     return
                 ip = self.client_address[0]
                 threading.Thread(target=server.on_hello, args=(ip,), daemon=True).start()
-                self._send_json({"ok": True, "app": "tvmedia-pc", "name": server.name})
+                self._send_json({"ok": True, "app": "tvmedia-pc", "name": server.name,
+                                 "player_version": server.player_version if server.player_apk else 0})
 
             def _send_json(self, body: dict):
                 payload = json.dumps(body).encode("utf-8")
@@ -383,7 +388,11 @@ class MediaServer:
             def _dispatch(self, send_body: bool):
                 if self.path == "/tvmedia":
                     # Για να βρίσκουν τα κινητά τον υπολογιστή στο δίκτυο.
-                    self._send_json({"app": "tvmedia-pc", "name": server.name})
+                    self._send_json({"app": "tvmedia-pc", "name": server.name,
+                                     "player_version": server.player_version if server.player_apk else 0})
+                    return
+                if self.path == "/tvmedia/player.apk":
+                    self._player_apk(send_body)
                     return
                 if self.path.startswith("/proxy/"):
                     self._proxy(send_body)
@@ -393,6 +402,27 @@ class MediaServer:
                     self._subtitle(send_body)
                 else:
                     self._serve(send_body)
+
+            def _player_apk(self, send_body: bool):
+                """Το νεότερο APK του player (το ίδιο με το GitHub): τα κινητά ενημερώνονται από εδώ."""
+                path = server.player_apk
+                try:
+                    size = os.path.getsize(path) if path else -1
+                except OSError:
+                    size = -1
+                if size < 0:
+                    self._send_empty(404)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/vnd.android.package-archive")
+                self.send_header("Content-Length", str(size))
+                self.end_headers()
+                if send_body:
+                    try:
+                        with open(path, "rb") as f:
+                            shutil.copyfileobj(f, self.wfile, 256 * 1024)
+                    except (OSError, ConnectionError):
+                        pass
 
             def _send_empty(self, status: int):
                 self.send_response(status)

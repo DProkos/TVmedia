@@ -46,16 +46,16 @@ def ask_text(parent, title: str, prompt: str, initial: str = "", icon: str | Non
     """Σκούρο παράθυρο με ένα πεδίο κειμένου (αντί για το simpledialog του Tk). None = Άκυρο."""
     win = tk.Toplevel(parent)
     win.title(title)
-    win.configure(bg=ui.BG, padx=18, pady=14)
+    win.configure(bg=ui.BG, padx=ui.px(18), pady=ui.px(14))
     win.transient(parent)
     win.resizable(True, False)
     _set_icon(win, icon)
     result = {"value": None}
     var = tk.StringVar(value=initial)
     tk.Label(win, text=prompt, bg=ui.BG, fg=ui.MUTED, font=ui.FONT_SMALL, anchor="w").grid(
-        row=0, column=0, columnspan=2, sticky="w", pady=(0, 4))
+        row=0, column=0, columnspan=2, sticky="w", pady=(0, ui.px(4)))
     entry = _entry(win, var, enable_clipboard, width=56)
-    entry.grid(row=1, column=0, sticky="ew", ipady=5)
+    entry.grid(row=1, column=0, sticky="ew", ipady=ui.px(5))
     if paste_button:
         def paste():
             try:
@@ -64,16 +64,16 @@ def ask_text(parent, title: str, prompt: str, initial: str = "", icon: str | Non
                 return
             var.set(text)
             entry.icursor("end")
-        ui.FlatButton(win, t("paste_btn"), paste).grid(row=1, column=1, padx=(8, 0), sticky="ns")
+        ui.FlatButton(win, t("paste_btn"), paste).grid(row=1, column=1, padx=(ui.px(8), 0), sticky="ns")
 
     def ok(_event=None):
         result["value"] = var.get().strip()
         win.destroy()
 
     buttons = tk.Frame(win, bg=ui.BG)
-    buttons.grid(row=2, column=0, columnspan=2, sticky="e", pady=(14, 0))
+    buttons.grid(row=2, column=0, columnspan=2, sticky="e", pady=(ui.px(14), 0))
     ui.FlatButton(buttons, t("cancel"), win.destroy).pack(side="right")
-    ui.FlatButton(buttons, "OK", ok, kind="primary", padx=18).pack(side="right", padx=(0, 8))
+    ui.FlatButton(buttons, "OK", ok, kind="primary", padx=18).pack(side="right", padx=(0, ui.px(8)))
     win.columnconfigure(0, weight=1)
     win.bind("<Return>", ok)
     win.bind("<Escape>", lambda e: win.destroy())
@@ -108,11 +108,11 @@ def setup_tree_style(win):
                     bordercolor=ui.SURFACE, lightcolor=ui.RAISED, darkcolor=ui.RAISED, gripcount=0)
     style.map("Ch.Vertical.TScrollbar", background=[("active", ui.LINE)])
     style.configure("Ch.Treeview", background=ui.SURFACE, fieldbackground=ui.SURFACE, foreground=ui.TEXT,
-                    rowheight=26, borderwidth=0, font=ui.FONT,
+                    rowheight=ui.px(28), borderwidth=0, font=ui.FONT,
                     bordercolor=ui.SURFACE, lightcolor=ui.SURFACE, darkcolor=ui.SURFACE)
     style.configure("Ch.Treeview.Heading", background=ui.RAISED, foreground=ui.MUTED, relief="flat",
                     font=ui.FONT_SMALL, bordercolor=ui.SURFACE, lightcolor=ui.RAISED, darkcolor=ui.RAISED,
-                    padding=(4, 3))
+                    padding=(ui.px(6), ui.px(5)))
     style.map("Ch.Treeview", background=[("selected", ui.ACCENT)], foreground=[("selected", "#ffffff")])
     style.map("Ch.Treeview.Heading", background=[("active", ui.LINE)])
 
@@ -130,8 +130,8 @@ class ChannelsWindow:
         self.win = tk.Toplevel(root)
         self.win.title(t("ch_window_title"))
         self.win.configure(bg=ui.BG)
-        self.win.geometry("1040x600")
-        self.win.minsize(760, 420)
+        self.win.geometry(f"{ui.px(1040)}x{ui.px(620)}")
+        self.win.minsize(ui.px(720), ui.px(440))
         _set_icon(self.win, icon)
         self._style()
         self._build()
@@ -144,18 +144,20 @@ class ChannelsWindow:
 
     def _build(self):
         top = tk.Frame(self.win, bg=ui.BG)
-        top.pack(fill="x", padx=16, pady=(14, 10))
-        tk.Label(top, text=t("ch_window_title"), bg=ui.BG, fg=ui.TEXT, font=ui.FONT_TITLE).pack(side="left")
-        for text, command in ((t("ch_clear"), self.clear_all), (t("ch_dedupe"), self.remove_duplicates),
-                              (t("ch_check"), self.check_links), (t("ch_export"), self.export_m3u),
-                              (t("ch_import_url"), self.import_url), (t("ch_import_file"), self.import_file)):
-            ui.FlatButton(top, text, command, kind="ghost").pack(side="right", padx=(6, 0))
+        top.pack(fill="x", padx=ui.px(16), pady=(ui.px(14), ui.px(10)))
+        tk.Label(top, text=t("ch_window_title"), bg=ui.BG, fg=ui.TEXT, font=ui.FONT_TITLE).pack(side="left", anchor="n")
+        tools = ui.FlowRow(top, gap=4)
+        tools.pack(side="left", fill="x", expand=True, padx=(ui.px(16), 0))
+        for text, command in ((t("ch_import_file"), self.import_file), (t("ch_import_url"), self.import_url),
+                              (t("ch_export"), self.export_m3u), (t("ch_check"), self.check_links),
+                              (t("ch_dedupe"), self.remove_duplicates), (t("ch_clear"), self.clear_all)):
+            tools.add(ui.FlatButton(tools, text, command, kind="ghost"))
 
         body = tk.Frame(self.win, bg=ui.BG)
-        body.pack(fill="both", expand=True, padx=16)
+        body.pack(fill="both", expand=True, padx=ui.px(16))
 
         # κατηγορίες
-        left = tk.Frame(body, bg=ui.SURFACE, padx=10, pady=10, width=270)
+        left = tk.Frame(body, bg=ui.SURFACE, padx=ui.px(10), pady=ui.px(10), width=ui.px(250))
         left.pack(side="left", fill="y")
         left.pack_propagate(False)
         tk.Label(left, text=t("ch_categories"), bg=ui.SURFACE, fg=ui.MUTED, font=ui.FONT_SMALL,
@@ -163,38 +165,38 @@ class ChannelsWindow:
         self.cat_list = tk.Listbox(left, bg=ui.BG, fg=ui.TEXT, selectbackground=ui.ACCENT,
                                    selectforeground="#ffffff", relief="flat", highlightthickness=0,
                                    font=ui.FONT, activestyle="none", exportselection=False)
-        self.cat_list.pack(fill="both", expand=True, pady=(6, 8))
+        self.cat_list.pack(fill="both", expand=True, pady=(ui.px(6), ui.px(8)))
         self.cat_list.bind("<<ListboxSelect>>", lambda e: self._refresh_channels())
         self.cat_list.bind("<Double-Button-1>", lambda e: self.rename_category())
         row = tk.Frame(left, bg=ui.SURFACE)
-        row.pack(fill="x")
+        row.pack(fill="x", side="bottom", before=self.cat_list)
         ui.FlatButton(row, t("ch_add"), self.add_category, padx=8).pack(side="left")
-        ui.FlatButton(row, "✎", self.rename_category, padx=9).pack(side="left", padx=(4, 0))
-        ui.FlatButton(row, "✕", self.delete_category, padx=8).pack(side="left", padx=(4, 0))
+        ui.FlatButton(row, "✎", self.rename_category, padx=9).pack(side="left", padx=(ui.px(4), 0))
+        ui.FlatButton(row, "✕", self.delete_category, padx=8).pack(side="left", padx=(ui.px(4), 0))
         ui.FlatButton(row, "▼", lambda: self.move_category(1), padx=7).pack(side="right")
-        ui.FlatButton(row, "▲", lambda: self.move_category(-1), padx=7).pack(side="right", padx=(0, 4))
+        ui.FlatButton(row, "▲", lambda: self.move_category(-1), padx=7).pack(side="right", padx=(0, ui.px(4)))
 
         # κανάλια
-        right = tk.Frame(body, bg=ui.SURFACE, padx=10, pady=10)
-        right.pack(side="left", fill="both", expand=True, padx=(10, 0))
+        right = tk.Frame(body, bg=ui.SURFACE, padx=ui.px(10), pady=ui.px(10))
+        right.pack(side="left", fill="both", expand=True, padx=(ui.px(10), 0))
         self.ch_title = tk.Label(right, bg=ui.SURFACE, fg=ui.MUTED, font=ui.FONT_SMALL, anchor="w")
         self.ch_title.pack(fill="x")
         tree_frame = tk.Frame(right, bg=ui.SURFACE)
-        tree_frame.pack(fill="both", expand=True, pady=(6, 8))
+        tree_frame.pack(fill="both", expand=True, pady=(ui.px(6), ui.px(8)))
         columns = ("n", "fav", "name", "category", "check")
         self.tree = ttk.Treeview(tree_frame, columns=columns, show="headings", style="Ch.Treeview",
                                  selectmode="extended")
         for column, title, width, stretch in (("n", "#", 46, False), ("fav", "★", 30, False),
-                                              ("name", t("ch_col_name"), 260, True),
-                                              ("category", t("ch_col_category"), 150, False),
+                                              ("name", t("ch_col_name"), 140, True),
+                                              ("category", t("ch_col_category"), 130, False),
                                               ("check", t("ch_col_check"), 80, False)):
             self.tree.heading(column, text=title, anchor="w")
-            self.tree.column(column, width=width, stretch=stretch, anchor="w")
+            self.tree.column(column, width=ui.px(width), minwidth=ui.px(min(width, 40)), stretch=stretch, anchor="w")
         scroll = ttk.Scrollbar(tree_frame, orient="vertical", command=self.tree.yview,
                                style="Ch.Vertical.TScrollbar")
         self.tree.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")  # πρώτη: δεν χάνεται όταν στενεύει το παράθυρο
         self.tree.pack(side="left", fill="both", expand=True)
-        scroll.pack(side="left", fill="y")
         self.tree.bind("<Double-Button-1>", lambda e: self.edit_channel())
         self.tree.bind("<Return>", lambda e: self.edit_channel())
         # Πληκτρολόγιο (Ctrl+C/X/V/A, Delete) και δεξί κλικ: δες _bind_keys.
@@ -204,17 +206,19 @@ class ChannelsWindow:
         self._bind_keys()
 
         row = tk.Frame(right, bg=ui.SURFACE)
-        row.pack(fill="x")
-        ui.FlatButton(row, t("ch_add_channel"), self.add_channel, kind="primary").pack(side="left")
-        ui.FlatButton(row, t("ch_edit"), self.edit_channel).pack(side="left", padx=(6, 0))
-        ui.FlatButton(row, "✕", self.delete_channels, padx=8).pack(side="left", padx=(6, 0))
-        ui.FlatButton(row, "★", self.toggle_fav, padx=8).pack(side="left", padx=(6, 0))
-        ui.FlatButton(row, "▲", lambda: self.move_channel(-1), padx=7).pack(side="left", padx=(6, 0))
-        ui.FlatButton(row, "▼", lambda: self.move_channel(1), padx=7).pack(side="left", padx=(4, 0))
-        ui.FlatButton(row, t("ch_play"), self.play_selected).pack(side="right")
+        row.pack(fill="x", side="bottom", before=tree_frame)
+        ui.FlatButton(row, t("ch_play"), self.play_selected).pack(side="right", anchor="s", padx=(ui.px(8), 0))
+        actions = ui.FlowRow(row, bg=ui.SURFACE, gap=6, anchor="w")
+        actions.pack(side="left", fill="x", expand=True)
+        actions.add(ui.FlatButton(actions, t("ch_add_channel"), self.add_channel, kind="primary"),
+                    ui.FlatButton(actions, t("ch_edit"), self.edit_channel),
+                    ui.FlatButton(actions, "✕", self.delete_channels, padx=8),
+                    ui.FlatButton(actions, "★", self.toggle_fav, padx=8),
+                    ui.FlatButton(actions, "▲", lambda: self.move_channel(-1), padx=7),
+                    ui.FlatButton(actions, "▼", lambda: self.move_channel(1), padx=7))
 
-        self.status = tk.Label(self.win, bg=ui.BG, fg=ui.MUTED, font=ui.FONT_SMALL, anchor="w")
-        self.status.pack(fill="x", padx=16, pady=(8, 10))
+        self.status = ui.ElidedLabel(self.win, bg=ui.BG, fg=ui.MUTED, font=ui.FONT_SMALL)
+        self.status.pack(fill="x", side="bottom", before=body, padx=ui.px(16), pady=(ui.px(8), ui.px(10)))
         self._update_status()
 
     def _update_status(self, extra: str = ""):
@@ -495,10 +499,11 @@ class ChannelsWindow:
 
     # ---------- κανάλια ----------
 
-    def add_channel(self):
+    def add_channel(self, url: str = "", name: str = ""):
         category = self._current_category()
         channel = ChannelDialog(self.win, self.data["categories"], self.icon, self.enable_clipboard,
-                                {"category": "" if category is ALL or category is OFFLINE else category}).result
+                                {"category": "" if category is ALL or category is OFFLINE else category},
+                                prefill={"url": url, "name": name}).result
         if not channel:
             return
         if self._name_taken(channel["name"]):
@@ -654,21 +659,28 @@ class ChannelsWindow:
 
         def failed(message: str):
             self._update_status()
+            if urllib.parse.urlsplit(url).path.lower().endswith((".m3u8", ".mpd", ".ts", ".mp4")):
+                # μοιάζει με κανάλι (πολλά δεν απαντούν χωρίς Referer): μπαίνει κι έτσι
+                self.add_channel(url=url, name=_channel_name_from_url(url))
+                return
             messagebox.showerror(t("ch_window_title"), t("ch_download_failed", error=message), parent=self.win)
 
-        def downloaded(text: str):
+        def downloaded(kind: str, text: str):
             self._update_status()
-            self._import(text, _name_from_url(url))
+            if kind == "stream":  # link ενός καναλιού: το παράθυρο «Νέο κανάλι» συμπληρωμένο
+                self.add_channel(url=url, name=_channel_name_from_url(url))
+            else:
+                self._import(text, _name_from_url(url))
 
         def work():
             try:
-                text = store.fetch_text(url)
+                kind, text = store.fetch_link(url)
             except Exception as exc:
                 # (το exc δεν υπάρχει πια όταν τρέξει το after: κρατάμε το μήνυμα)
                 message = str(exc) or type(exc).__name__
                 self.win.after(0, lambda: failed(message))
                 return
-            self.win.after(0, lambda: downloaded(text))
+            self.win.after(0, lambda: downloaded(kind, text))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -759,12 +771,10 @@ class ImportDialog:
                 groups.append(c["category"])
         win = self.win = tk.Toplevel(parent)
         win.title(t("ch_import_title"))
-        win.configure(bg=ui.BG, padx=20, pady=16)
+        win.configure(bg=ui.BG, padx=ui.px(20), pady=ui.px(16))
         win.transient(parent)
         win.resizable(True, False)
         _set_icon(win, icon)
-        radio = dict(bg=ui.BG, fg=ui.TEXT, selectcolor=ui.SURFACE, activebackground=ui.BG,
-                     activeforeground=ui.TEXT, font=ui.FONT, anchor="w")
         summary = t("ch_import_found", n=len(found), groups=len(groups)) if groups else \
             t("ch_import_found_nogroups", n=len(found))
         tk.Label(win, text=summary, bg=ui.BG, fg=ui.TEXT, font=ui.FONT_BOLD, anchor="w").grid(
@@ -772,31 +782,29 @@ class ImportDialog:
         if groups:
             preview = ", ".join(groups[:6]) + (" …" if len(groups) > 6 else "")
             tk.Label(win, text=preview, bg=ui.BG, fg=ui.DIM, font=ui.FONT_SMALL, anchor="w", justify="left",
-                     wraplength=460).grid(row=1, column=0, sticky="w", pady=(2, 0))
+                     wraplength=ui.px(460)).grid(row=1, column=0, sticky="w", pady=(ui.px(2), 0))
         self.mode = tk.StringVar(value="groups" if groups else "one")
-        keep = tk.Radiobutton(win, text=t("ch_import_keep_groups"), variable=self.mode, value="groups",
-                              command=self._update, **radio)
-        keep.grid(row=2, column=0, sticky="w", pady=(12, 0))
+        keep = ui.radio(win, t("ch_import_keep_groups"), self.mode, "groups", command=self._update)
+        keep.grid(row=2, column=0, sticky="w", pady=(ui.px(12), 0))
         if not groups:
             keep.configure(state="disabled")
-        tk.Radiobutton(win, text=t("ch_import_one_category"), variable=self.mode, value="one",
-                       command=self._update, **radio).grid(row=3, column=0, sticky="w", pady=(4, 0))
+        ui.radio(win, t("ch_import_one_category"), self.mode, "one", command=self._update).grid(row=3, column=0, sticky="w", pady=(ui.px(4), 0))
         self.category = tk.StringVar(value=current or source)
         self.combo = ttk.Combobox(win, textvariable=self.category, values=categories, font=ui.FONT)
         if enable_clipboard:
             enable_clipboard(self.combo)
-        self.combo.grid(row=4, column=0, sticky="ew", padx=(26, 0), pady=(4, 0), ipady=3)
+        self.combo.grid(row=4, column=0, sticky="ew", padx=(ui.px(26), 0), pady=(ui.px(4), 0), ipady=ui.px(3))
         self.hint = tk.Label(win, bg=ui.BG, fg=ui.DIM, font=ui.FONT_SMALL, anchor="w", justify="left",
-                             wraplength=460)
-        self.hint.grid(row=5, column=0, sticky="w", padx=(26, 0), pady=(3, 0))
+                             wraplength=ui.px(460))
+        self.hint.grid(row=5, column=0, sticky="w", padx=(ui.px(26), 0), pady=(ui.px(3), 0))
         self.skip = tk.BooleanVar(value=True)
-        tk.Checkbutton(win, text=t("ch_import_skip_existing"), variable=self.skip, **radio).grid(
-            row=6, column=0, sticky="w", pady=(12, 0))
+        ui.check(win, t("ch_import_skip_existing"), self.skip).grid(
+            row=6, column=0, sticky="w", pady=(ui.px(12), 0))
         buttons = tk.Frame(win, bg=ui.BG)
-        buttons.grid(row=7, column=0, sticky="e", pady=(14, 0))
+        buttons.grid(row=7, column=0, sticky="e", pady=(ui.px(14), 0))
         ui.FlatButton(buttons, t("cancel"), win.destroy).pack(side="right")
-        ui.FlatButton(buttons, t("ch_import_btn"), self._ok, kind="primary").pack(side="right", padx=(0, 8))
-        win.columnconfigure(0, weight=1, minsize=480)
+        ui.FlatButton(buttons, t("ch_import_btn"), self._ok, kind="primary").pack(side="right", padx=(0, ui.px(8)))
+        win.columnconfigure(0, weight=1, minsize=ui.px(480))
         self.categories = categories
         self.category.trace_add("write", lambda *_: self._update())
         self._update()
@@ -830,14 +838,30 @@ class ImportDialog:
         self.win.destroy()
 
 
+def _channel_name_from_url(url: str) -> str:
+    """Προτεινόμενο όνομα καναλιού από το link του (το όνομα του αρχείου ή ο φάκελος πριν)."""
+    parts = urllib.parse.urlsplit(url)
+    generic = {"index", "playlist", "master", "chunklist", "live", "stream", "mono", "manifest", "video",
+               "hls", "tracks-v1a1", "main", "out", "u", "v1", "1", "0"}
+    for piece in reversed([p for p in parts.path.split("/") if p]):
+        stem = urllib.parse.unquote(os.path.splitext(piece)[0])
+        if stem.lower() not in generic and not stem.isdigit() and len(stem) > 1:
+            return stem.replace("_", " ").replace("-", " ").strip()[:40]
+    return (parts.hostname or "").removeprefix("www.")[:40]
+
+
 class ChannelDialog:
     """Προσθήκη / επεξεργασία καναλιού. result: το κανάλι ή None."""
 
-    def __init__(self, parent, categories: list[str], icon, enable_clipboard, channel: dict):
+    def __init__(self, parent, categories: list[str], icon, enable_clipboard, channel: dict,
+                 prefill: dict | None = None):
+        """prefill: τιμές για νέο κανάλι (π.χ. από «Εισαγωγή από link» με link ενός καναλιού)."""
         self.result = None
+        editing = bool(channel.get("url"))
+        channel = {**channel, **{k: v for k, v in (prefill or {}).items() if v}}
         win = self.win = tk.Toplevel(parent)
-        win.title(t("ch_edit_title") if channel.get("url") else t("ch_add_channel"))
-        win.configure(bg=ui.BG, padx=18, pady=14)
+        win.title(t("ch_edit_title") if editing else t("ch_add_channel"))
+        win.configure(bg=ui.BG, padx=ui.px(18), pady=ui.px(14))
         win.transient(parent)
         win.resizable(True, False)
         _set_icon(win, icon)
@@ -847,7 +871,7 @@ class ChannelDialog:
                   ("referer", t("ch_field_referer")))
         for row, (key, label) in enumerate(fields):
             tk.Label(win, text=label, bg=ui.BG, fg=ui.MUTED, font=ui.FONT_SMALL, anchor="w").grid(
-                row=row * 2, column=0, sticky="w", pady=(6 if row else 0, 2))
+                row=row * 2, column=0, sticky="w", pady=(6 if row else 0, ui.px(2)))
             var = tk.StringVar(value=channel.get(key, ""))
             self.vars[key] = var
             if key == "category":
@@ -856,20 +880,19 @@ class ChannelDialog:
                     enable_clipboard(widget)
             else:
                 widget = _entry(win, var, enable_clipboard)
-            widget.grid(row=row * 2 + 1, column=0, sticky="ew", ipady=4)
+            widget.grid(row=row * 2 + 1, column=0, sticky="ew", ipady=ui.px(4))
             if key == "name":
                 widget.focus_set()
         tk.Label(win, text=t("ch_optional_hint"), bg=ui.BG, fg=ui.DIM, font=ui.FONT_SMALL, anchor="w").grid(
-            row=len(fields) * 2, column=0, sticky="w", pady=(8, 0))
+            row=len(fields) * 2, column=0, sticky="w", pady=(ui.px(8), 0))
         self.fav = tk.BooleanVar(value=bool(channel.get("fav")))
-        tk.Checkbutton(win, text=t("ch_field_fav"), variable=self.fav, bg=ui.BG, fg=ui.TEXT, selectcolor=ui.SURFACE,
-                       activebackground=ui.BG, activeforeground=ui.TEXT, font=ui.FONT).grid(
-            row=len(fields) * 2 + 1, column=0, sticky="w", pady=(6, 0))
+        ui.check(win, t("ch_field_fav"), self.fav).grid(
+            row=len(fields) * 2 + 1, column=0, sticky="w", pady=(ui.px(6), 0))
         buttons = tk.Frame(win, bg=ui.BG)
-        buttons.grid(row=len(fields) * 2 + 2, column=0, sticky="e", pady=(12, 0))
+        buttons.grid(row=len(fields) * 2 + 2, column=0, sticky="e", pady=(ui.px(12), 0))
         ui.FlatButton(buttons, t("cancel"), win.destroy).pack(side="right")
-        ui.FlatButton(buttons, t("save"), self._ok, kind="primary").pack(side="right", padx=(0, 8))
-        win.columnconfigure(0, weight=1, minsize=460)
+        ui.FlatButton(buttons, t("save"), self._ok, kind="primary").pack(side="right", padx=(0, ui.px(8)))
+        win.columnconfigure(0, weight=1, minsize=ui.px(460))
         win.bind("<Return>", lambda e: self._ok())
         win.bind("<Escape>", lambda e: win.destroy())
         _center(win, parent)

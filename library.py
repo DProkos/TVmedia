@@ -381,7 +381,8 @@ def scan(folders: list[str], key: str, language: str = "el-GR", progress=None, r
     data["items"] = items
     data["web"] = load()["web"]
     for web_key, entry in list(data["web"].items()):  # ταινίες από το internet
-        if rebuild or (tmdb is not None and not entry.get("matched")):
+        # Χωρίς κλειδί δεν ξαναφτιάχνονται: θα χάνονταν τα στοιχεία (π.χ. μετά από εισαγωγή).
+        if tmdb is not None and (rebuild or not entry.get("matched")):
             data["web"][web_key] = build_web_item(entry, data, tmdb)
     data["overrides"] = {p: o for p, o in data["overrides"].items() if p in items or p in data["web"]}
     save(data)
@@ -502,6 +503,50 @@ def remove_web(keys: list[str]) -> dict:
         data["overrides"].pop(k, None)
     save(data)
     return data
+
+
+EXPORT_KIND = "tvmedia-video-club"
+
+
+def export_web(path: str) -> int:
+    """Γράφει τις ταινίες από το internet (με τα στοιχεία TMDB) σε αρχείο, για άλλο TVmedia.
+    Τα αρχεία του δίσκου δεν μπαίνουν: υπάρχουν μόνο σε αυτό το PC. Επιστρέφει πόσα γράφτηκαν."""
+    data = load()
+    web = data["web"]
+    payload = {"kind": EXPORT_KIND, "version": 1, "exported": int(time.time()),
+               "language": data.get("language", ""), "web": web,
+               "overrides": {k: o for k, o in data["overrides"].items() if k in web}}
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, path)
+    return len(web)
+
+
+def import_web(path: str) -> tuple[dict, int, int]:
+    """Προσθέτει τις ταινίες ενός αρχείου εξαγωγής. Όσες υπάρχουν ήδη (ίδιο link ή ίδια ταινία)
+    μένουν όπως είναι. (βιβλιοθήκη, πόσες μπήκαν, πόσες υπήρχαν). ValueError αν δεν είναι αρχείο μας."""
+    with open(path, encoding="utf-8-sig") as f:
+        payload = json.load(f)
+    if not isinstance(payload, dict) or payload.get("kind") != EXPORT_KIND or not isinstance(payload.get("web"), dict):
+        raise ValueError("not a TVmedia video club file")
+    data = load()
+    urls = {e.get("url") for e in data["web"].values()}
+    added = skipped = 0
+    for key, entry in payload["web"].items():
+        if not isinstance(entry, dict) or not entry.get("url") or not entry.get("type"):
+            continue
+        if key in data["web"] or entry["url"] in urls or any(_same_title(e, entry) for e in data["web"].values()):
+            skipped += 1
+            continue
+        data["web"][key] = entry
+        urls.add(entry["url"])
+        override = payload.get("overrides", {}).get(key)
+        if isinstance(override, dict):
+            data["overrides"][key] = override
+        added += 1
+    save(data)
+    return data, added, skipped
 
 
 def set_web_offline(states: dict[str, bool]) -> dict:

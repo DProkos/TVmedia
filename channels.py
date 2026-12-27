@@ -188,6 +188,43 @@ def to_m3u(data: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+_HLS_TAGS = ("#EXT-X-TARGETDURATION", "#EXT-X-STREAM-INF", "#EXT-X-MEDIA-SEQUENCE", "#EXT-X-PLAYLIST-TYPE")
+
+
+def is_stream_playlist(text: str) -> bool:
+    """Το .m3u8 ενός καναλιού (HLS) και όχι λίστα καναλιών;"""
+    head = text[:20000].upper()
+    return any(tag in head for tag in _HLS_TAGS)
+
+
+def fetch_link(url: str, timeout: float = 20) -> tuple[str, str]:
+    """Τι είναι το link: ("list", κείμενο) για λίστα M3U, ("stream", "") για ένα κανάλι
+    (HLS ή κατευθείαν βίντεο). Το βίντεο δεν κατεβαίνει: κοιτάμε μόνο την αρχή."""
+    request = urllib.request.Request(raw_list_url(url), headers={
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                      "Chrome/120.0 Safari/537.36",
+        "Accept": "*/*",
+    })
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        content_type = (response.headers.get("Content-Type") or "").lower()
+        first = response.read(64 * 1024)
+        media = content_type.startswith(("video/", "audio/")) and "mpegurl" not in content_type  # (.m3u = audio/x-mpegurl)
+        if media or b"\x00" in first:
+            return "stream", ""
+        raw = first + response.read(20 * 1024 * 1024)
+    text = _decode(raw)
+    return ("stream", "") if is_stream_playlist(text) else ("list", text)
+
+
+def _decode(raw: bytes) -> str:
+    for encoding in ("utf-8-sig", "cp1253", "latin-1"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", "replace")
+
+
 def fetch_text(url: str, timeout: float = 20) -> str:
     """Κατεβάζει μια λίστα M3U από link."""
     # Κάποιοι servers απορρίπτουν άγνωστους πελάτες: ζητάμε τη λίστα σαν browser/player.

@@ -23,6 +23,7 @@ import tempfile
 import threading
 import time
 import tkinter as tk
+import tkinter.font as tkfont
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -46,7 +47,7 @@ except Exception:  # χωρίς drag & drop αν λείπει η βιβλιοθ�
     TkinterDnD = None
 
 APP_NAME = "TVmedia"
-APP_VERSION = "1.8.0"
+APP_VERSION = "1.8.1"
 
 VLC_PACKAGE_ACTIVITY = "org.videolan.vlc/org.videolan.vlc.gui.video.VideoPlayerActivity"
 VLC_PACKAGE_NAME = "org.videolan.vlc"
@@ -56,9 +57,10 @@ VLC_PACKAGE_NAME = "org.videolan.vlc"
 # είναι μικρότερο από αυτό.
 PLAYER_PACKAGE = "com.dprokos.tvmedia"
 PLAYER_ACTIVITY = f"{PLAYER_PACKAGE}/.PlayerActivity"
-PLAYER_VERSION_CODE = 13
+PLAYER_VERSION_CODE = 15
 CHANNELS_MIN_PLAYER = 9  # από αυτή την έκδοση ο player δέχεται λίστα καναλιών
 LIBRARY_MIN_PLAYER = 10  # ... και τη βιβλιοθήκη του video club
+PLAYER_UPDATE_INTERVAL = 600  # δευτερόλεπτα ανάμεσα σε αυτόματες ενημερώσεις του player σε μία TV
 LIBRARY_RESCAN_MS = 30 * 60 * 1000
 DEFAULT_ADB_PORT = 5555
 
@@ -932,8 +934,10 @@ class CastApp:
         self.root = root
         self.ipc_token = ipc_token
         self._wol_tried = False
-        self.root.geometry("660x760")
-        self.root.minsize(520, 600)
+        ui.init_scale(root)
+        ui.apply_theme(root)
+        self.root.geometry(f"{ui.px(660)}x{ui.px(760)}")
+        self.root.minsize(ui.px(520), ui.px(600))
 
         try:
             self.root.iconbitmap(resource_path("logo.ico"))
@@ -965,6 +969,8 @@ class CastApp:
         self.control_server: http.server.ThreadingHTTPServer | None = None
         self.media_server: MediaServer | None = None
         self._media_lock = threading.Lock()
+        self._player_update_lock = threading.Lock()
+        self._player_update_checked: dict[str, float] = {}
         self.busy = threading.Event()
         self.discovering = False
         self.hidden = False
@@ -1136,29 +1142,30 @@ class CastApp:
             current.lift()
             current.focus_force()
             return
-        dialog = tk.Toplevel(self.root)
+        dialog = ui.dark_dialog(self.root, t("about_title", app=APP_NAME), resource_path("logo.ico"))
         self.about_window = dialog
-        dialog.title(t("about_title", app=APP_NAME))
+        dialog.configure(padx=ui.px(32), pady=ui.px(24))
         dialog.resizable(False, False)
         dialog.transient(self.root)
-        try:
-            dialog.iconbitmap(resource_path("logo.ico"))
-        except tk.TclError:
-            pass
 
         try:
             logo_img = tk.PhotoImage(file=resource_path("logo.png"))
-            logo_label = ttk.Label(dialog, image=logo_img)
+            factor = max(1, round(logo_img.width() / ui.px(72)))
+            logo_img = logo_img.subsample(factor, factor)
+            logo_label = tk.Label(dialog, image=logo_img, bg=ui.BG)
             logo_label.image = logo_img  # κρατάμε reference, αλλιώς το GC το σβήνει
-            logo_label.pack(pady=(18, 8))
+            logo_label.pack(pady=(0, ui.px(10)))
         except tk.TclError:
             pass
 
-        ttk.Label(dialog, text=APP_NAME, font=("Segoe UI", 14, "bold")).pack()
-        ttk.Label(dialog, text=t("about_version", version=APP_VERSION)).pack(pady=(0, 10))
-        ttk.Label(dialog, text=t("about_author")).pack()
-        ttk.Label(dialog, text=t("about_desc"), wraplength=280, justify="center").pack(pady=(8, 16), padx=20)
-        ttk.Button(dialog, text=t("close"), command=dialog.destroy).pack(pady=(0, 18))
+        tk.Label(dialog, text=APP_NAME, bg=ui.BG, fg=ui.TEXT, font=ui.FONT_TITLE).pack()
+        tk.Label(dialog, text=t("about_version", version=APP_VERSION), bg=ui.BG, fg=ui.MUTED,
+                 font=ui.FONT).pack(pady=(ui.px(2), ui.px(12)))
+        tk.Label(dialog, text=t("about_author"), bg=ui.BG, fg=ui.TEXT, font=ui.FONT).pack()
+        tk.Label(dialog, text=t("about_desc"), bg=ui.BG, fg=ui.MUTED, font=ui.FONT, wraplength=ui.px(300),
+                 justify="center").pack(pady=(ui.px(8), ui.px(20)))
+        ui.FlatButton(dialog, t("close"), dialog.destroy, kind="primary", padx=24).pack()
+        dialog.bind("<Escape>", lambda e: dialog.destroy())
         self._center(dialog)
         dialog.grab_set()
 
@@ -1180,49 +1187,51 @@ class CastApp:
         self.tiles: dict[str, ui.TvTile] = {}
 
         header = tk.Frame(self.root, bg=ui.BG)
-        header.pack(fill="x", padx=18, pady=(14, 8))
+        header.pack(fill="x", padx=ui.px(18), pady=(ui.px(14), ui.px(10)))
         try:
             logo = tk.PhotoImage(file=resource_path("logo.png"))
-            factor = max(1, logo.width() // 28)
+            factor = max(1, round(logo.width() / ui.px(28)))
             logo = logo.subsample(factor, factor)
             logo_label = tk.Label(header, image=logo, bg=ui.BG)
             logo_label.image = logo
-            logo_label.pack(side="left", padx=(0, 10))
+            logo_label.pack(side="left", padx=(0, ui.px(10)))
         except tk.TclError:
             pass
         tk.Label(header, text=APP_NAME, bg=ui.BG, fg=ui.TEXT, font=ui.FONT_TITLE).pack(side="left")
-        self.refresh_btn = ui.FlatButton(header, t("tv_search_btn"), self.refresh_devices, kind="ghost",
-                                         font=ui.FONT)
-        self.refresh_btn.pack(side="right")
-        ui.FlatButton(header, t("channels_btn"), self.open_channels, kind="ghost",
-                      font=ui.FONT).pack(side="right", padx=(0, 6))
-        ui.FlatButton(header, t("library_btn"), self.open_library, kind="ghost",
-                      font=ui.FONT).pack(side="right", padx=(0, 6))
+        nav = ui.FlowRow(header, gap=4)
+        nav.pack(side="left", fill="x", expand=True, padx=(ui.px(16), 0))
+        self.refresh_btn = ui.FlatButton(nav, t("tv_search_btn"), self.refresh_devices, kind="ghost", font=ui.FONT)
+        nav.add(ui.FlatButton(nav, t("library_btn"), self.open_library, kind="ghost", font=ui.FONT),
+                ui.FlatButton(nav, t("channels_btn"), self.open_channels, kind="ghost", font=ui.FONT),
+                self.refresh_btn)
 
         # ---------- τι θα παίξει ----------
-        source = tk.Frame(self.root, bg=ui.SURFACE, padx=14, pady=12)
-        source.pack(fill="x", padx=18)
+        source = tk.Frame(self.root, bg=ui.SURFACE, padx=ui.px(16), pady=ui.px(14))
+        source.pack(fill="x", padx=ui.px(18))
         tk.Label(source, text=t("source_title"), bg=ui.SURFACE, fg=ui.MUTED, font=ui.FONT_SMALL,
                  anchor="w").pack(fill="x")
         row = tk.Frame(source, bg=ui.SURFACE)
-        row.pack(fill="x", pady=(4, 10))
+        row.pack(fill="x", pady=(ui.px(6), ui.px(10)))
         self.url_entry = tk.Entry(row, bg=ui.BG, fg=ui.TEXT, insertbackground=ui.TEXT, relief="flat",
                                   font=ui.FONT, highlightthickness=1, highlightbackground=ui.LINE,
                                   highlightcolor=ui.ACCENT, selectbackground=ui.ACCENT)
-        self.url_entry.pack(side="left", fill="x", expand=True, ipady=6)
+        self.url_entry.pack(side="left", fill="x", expand=True, ipady=ui.px(6))
         self.url_entry.bind("<Return>", lambda e: self.play_via_vlc())
-        ui.FlatButton(row, t("paste_btn"), self.paste_url).pack(side="left", padx=(8, 0))
-        ui.FlatButton(row, t("browse_btn"), self.browse_file).pack(side="left", padx=(6, 0))
+        ui.FlatButton(row, t("paste_btn"), self.paste_url).pack(side="left", padx=(ui.px(8), 0))
+        ui.FlatButton(row, t("browse_btn"), self.browse_file).pack(side="left", padx=(ui.px(6), 0))
 
         actions = tk.Frame(source, bg=ui.SURFACE)
         actions.pack(fill="x")
-        self.play_btn = ui.FlatButton(actions, t("play_btn"), self.play_via_vlc, kind="primary",
-                                      font=ui.FONT_BIG, pady=8)
-        self.play_btn.pack(side="left", fill="x", expand=True)
         self.stop_btn = ui.FlatButton(actions, t("stop_btn"), self.stop_vlc, font=ui.FONT_BIG, pady=8)
-        self.stop_btn.pack(side="left", padx=(8, 0))
-        tk.Label(source, text=t("drop_hint"), bg=ui.SURFACE, fg=ui.DIM, font=ui.FONT_SMALL,
-                 anchor="w").pack(fill="x", pady=(8, 0))
+        self.stop_btn.pack(side="right", padx=(ui.px(8), 0))
+        # Το όνομα της TV στο κουμπί μπορεί να είναι μεγάλο: κόβεται με «…» αντί να σπρώχνει το Stop.
+        self.play_btn = ui.FlatButton(actions, t("play_btn"), self.play_via_vlc, kind="primary",
+                                      font=ui.FONT_BIG, pady=8, width=1)
+        self.play_btn.pack(side="left", fill="x", expand=True)
+        self.play_btn.bind("<Configure>", lambda e: self._fit_play_text(), add="+")
+        self.drop_hint_label = ui.ElidedLabel(source, text=t("drop_hint"), bg=ui.SURFACE, fg=ui.DIM,
+                                           font=ui.FONT_SMALL)
+        self.drop_hint_label.pack(fill="x", pady=(ui.px(10), 0))
 
         # ---------- κάτω μέρος (πριν από τις TV, για να κρατάει πάντα τον χώρο του) ----------
         bottom = tk.Frame(self.root, bg=ui.BG)
@@ -1230,10 +1239,8 @@ class CastApp:
         self.progress_bar = ui.ProgressLine(bottom)
         self.progress_bar.pack(fill="x")
         status_row = tk.Frame(bottom, bg=ui.BG)
-        status_row.pack(fill="x", padx=18, pady=(6, 10))
+        status_row.pack(fill="x", padx=ui.px(18), pady=(ui.px(6), ui.px(10)))
         self.status_var = tk.StringVar(value=t("searching_tvs"))
-        tk.Label(status_row, textvariable=self.status_var, bg=ui.BG, fg=ui.MUTED, font=ui.FONT_SMALL,
-                 anchor="w").pack(side="left", fill="x", expand=True)
         self.details_btn = ui.FlatButton(status_row, t("details_show"), self._toggle_details, kind="ghost",
                                          font=ui.FONT_SMALL, padx=6, pady=2)
         self.details_btn.pack(side="right")
@@ -1241,6 +1248,9 @@ class CastApp:
                       font=ui.FONT_SMALL, padx=6, pady=2).pack(side="right")
         ui.FlatButton(status_row, t("ext_short_chrome"), lambda: self.install_extension("chrome"), kind="ghost",
                       font=ui.FONT_SMALL, padx=6, pady=2).pack(side="right")
+        # Τελευταίο: παίρνει ό,τι χώρο μένει και κόβεται με «…» (δεν πέφτει πάνω στα κουμπιά).
+        ui.ElidedLabel(status_row, textvariable=self.status_var, bg=ui.BG, fg=ui.MUTED,
+                       font=ui.FONT_SMALL).pack(side="left", fill="x", expand=True, padx=(0, ui.px(8)))
 
         self.details_frame = tk.Frame(self.root, bg=ui.BG)
         details_header = tk.Frame(self.details_frame, bg=ui.BG)
@@ -1251,13 +1261,13 @@ class CastApp:
                       padx=6, pady=1).pack(side="right")
         self.details_text = tk.Text(self.details_frame, height=8, state="disabled", wrap="word", bg=ui.SURFACE,
                                     fg=ui.MUTED, insertbackground=ui.TEXT, relief="flat", font=ui.FONT_SMALL,
-                                    padx=8, pady=6, highlightthickness=0, selectbackground=ui.ACCENT)
-        self.details_text.pack(fill="both", expand=True, pady=(4, 0))
+                                    padx=ui.px(8), pady=ui.px(6), highlightthickness=0, selectbackground=ui.ACCENT)
+        self.details_text.pack(fill="both", expand=True, pady=(ui.px(4), 0))
         self.details_visible = False
 
         # ---------- τηλεοράσεις ----------
         tvs_header = tk.Frame(self.root, bg=ui.BG)
-        tvs_header.pack(fill="x", padx=18, pady=(16, 6))
+        tvs_header.pack(fill="x", padx=ui.px(18), pady=(ui.px(18), ui.px(8)))
         tk.Label(tvs_header, text=t("tvs_title"), bg=ui.BG, fg=ui.TEXT, font=ui.FONT_BIG).pack(side="left")
         manual = tk.Frame(tvs_header, bg=ui.BG)
         manual.pack(side="right")
@@ -1265,15 +1275,24 @@ class CastApp:
         self.adb_address_entry = tk.Entry(manual, width=18, bg=ui.SURFACE, fg=ui.TEXT, insertbackground=ui.TEXT,
                                           relief="flat", font=ui.FONT_SMALL, highlightthickness=1,
                                           highlightbackground=ui.LINE, highlightcolor=ui.ACCENT)
-        self.adb_address_entry.pack(side="left", padx=(6, 0), ipady=3)
+        self.adb_address_entry.pack(side="left", padx=(ui.px(6), 0), ipady=ui.px(3))
         self.adb_address_entry.bind("<Return>", lambda e: self.play_via_vlc())
         self.adb_address_entry.bind("<KeyRelease>", lambda e: self._sync_selection())
 
-        self.tv_grid = tk.Frame(self.root, bg=ui.BG)
-        self.tv_grid.pack(fill="both", expand=True, padx=18)
-        self.tv_grid.bind("<Configure>", lambda e: self._layout_tiles())
+        # Οι TV σε περιοχή με κύλιση: σε μικρό παράθυρο δεν κόβεται καμία.
+        tv_area = tk.Frame(self.root, bg=ui.BG)
+        tv_area.pack(fill="both", expand=True, padx=ui.px(18))
+        self.tv_canvas = tk.Canvas(tv_area, bg=ui.BG, highlightthickness=0, bd=0)
+        self.tv_scroll = ttk.Scrollbar(tv_area, orient="vertical", command=self.tv_canvas.yview)
+        self.tv_canvas.configure(yscrollcommand=self.tv_scroll.set)
+        self.tv_canvas.pack(side="left", fill="both", expand=True)
+        self.tv_grid = tk.Frame(self.tv_canvas, bg=ui.BG)
+        self._tv_window = self.tv_canvas.create_window(0, 0, window=self.tv_grid, anchor="nw")
+        self.tv_canvas.bind("<Configure>", self._tv_canvas_resized)
+        self.tv_grid.bind("<Configure>", lambda e: self._tv_scroll_update())
+        self.root.bind_all("<MouseWheel>", self._tv_wheel, add="+")
         self.tvs_empty = tk.Label(self.tv_grid, text=t("tvs_empty"), bg=ui.BG, fg=ui.MUTED, font=ui.FONT,
-                                  justify="left", anchor="nw", wraplength=520)
+                                  justify="left", anchor="nw", wraplength=ui.px(520))
 
         self._enable_clipboard(self.url_entry)
         self._enable_clipboard(self.adb_address_entry)
@@ -1316,9 +1335,48 @@ class CastApp:
         self._layout_tiles()
         self._sync_selection()
 
+    def _tv_canvas_resized(self, event):
+        self.tv_canvas.itemconfigure(self._tv_window, width=event.width)
+        self._layout_tiles()
+        self._tv_scroll_update()
+
+    def _tv_scroll_update(self):
+        """Η μπάρα κύλισης φαίνεται μόνο όταν οι TV δεν χωράνε."""
+        canvas = self.tv_canvas
+        canvas.configure(scrollregion=(0, 0, canvas.winfo_width(), self.tv_grid.winfo_reqheight()))
+        overflow = self.tv_grid.winfo_reqheight() > canvas.winfo_height() + 1
+        if overflow and not self.tv_scroll.winfo_ismapped():
+            self.tv_scroll.pack(side="right", fill="y", padx=(ui.px(6), 0), before=canvas)
+        elif not overflow and self.tv_scroll.winfo_ismapped():
+            self.tv_scroll.pack_forget()
+            canvas.yview_moveto(0)
+
+    def _tv_wheel(self, event):
+        widget = self.root.winfo_containing(event.x_root, event.y_root)
+        if widget is None or not str(widget).startswith(str(self.tv_canvas)):
+            return
+        if self.tv_scroll.winfo_ismapped():
+            self.tv_canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
+
+    def _fit_play_text(self):
+        """Το «Play στην «…»» να χωράει στο κουμπί (μεγάλα ονόματα TV)."""
+        full = getattr(self, "_play_full", None)
+        if full is None:
+            return
+        button = self.play_btn
+        available = button.winfo_width() - 2 * ui.px(12) - 4
+        font = tkfont.Font(font=button.cget("font"))
+        text = full
+        if available > 20 and font.measure(text) > available:
+            while len(text) > 4 and font.measure(text + "…»") > available:
+                text = text[:-1]
+            text = text.rstrip() + ("…»" if full.endswith("»") else "…")
+        if button.cget("text") != text:
+            button.configure(text=text)
+
     def _layout_tiles(self):
-        width = self.tv_grid.winfo_width()
-        columns = max(1, min(3, width // 250)) if width > 1 else 2
+        width = self.tv_canvas.winfo_width()
+        columns = max(1, min(3, width // ui.px(250))) if width > 1 else 2
         if not self.tiles:
             self.tvs_empty.grid(row=0, column=0, sticky="nw")
             return
@@ -1328,7 +1386,8 @@ class CastApp:
                                          uniform="tv" if column < columns else "")
         for index, tile in enumerate(self.tiles.values()):
             row, column = divmod(index, columns)
-            tile.grid(row=row, column=column, sticky="new", padx=(0 if column == 0 else 8, 0), pady=(0, 8))
+            tile.grid(row=row, column=column, sticky="new", padx=(0 if column == 0 else ui.px(8), 0),
+                      pady=(0, ui.px(8)))
 
     def _sync_selection(self):
         typed = self.adb_address_entry.get().strip()
@@ -1337,7 +1396,9 @@ class CastApp:
             if tile.selected != (address == current):
                 tile.set_selected(address == current)
         tile = self.tiles.get(current)
-        self.play_btn.configure(text=t("play_to_named", name=tile.name) if tile else t("play_btn"))
+        self._play_full = t("play_to_named", name=tile.name) if tile else t("play_btn")
+        self.play_btn.configure(text=self._play_full)
+        self._fit_play_text()
 
     def _poll_tvs(self):
         """Thread: κάθε λίγα δευτερόλεπτα ρωτάει κάθε TV τι παίζει."""
@@ -1354,6 +1415,8 @@ class CastApp:
                     self._sync_library_to(address)
                     self._library_autosync(address, status)
                     self._resync_request(address, status)
+                    if result["adb"]:
+                        self._auto_update_player(address, status)
                 elif tv_alive_quick(address):
                     result = {"kind": "no_player"}
                 else:
@@ -1369,6 +1432,33 @@ class CastApp:
             if results:
                 self.ui(self._apply_tv_status, dict(results))
             self._stopping.wait(3)
+
+    def _auto_update_player(self, address: str, status: dict):
+        """(από το _poll_tvs) Παλιός TVmedia Player στην TV: ενημερώνεται μόνος του μέσω ADB, αλλά
+        μόνο όταν δεν παίζει τίποτα και ο player δεν είναι στην οθόνη (η εγκατάσταση τον κλείνει).
+        Το πολύ μία προσπάθεια ανά TV κάθε 10 λεπτά."""
+        now = time.monotonic()
+        with self._player_update_lock:
+            if now - self._player_update_checked.get(address, -1e9) < PLAYER_UPDATE_INTERVAL:
+                return
+            self._player_update_checked[address] = now
+        if self.busy.is_set() or status.get("state") != "idle" or bundled_player_apk() is None:
+            return
+        info = direct_player_info(host_of(address))
+        if not info or info.get("device") == "mobile" or not 0 < int(info.get("version") or 0) < PLAYER_VERSION_CODE:
+            return
+        ok, output = adb_shell(address, "dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity'",
+                               timeout=15)
+        if not ok or PLAYER_PACKAGE in output:
+            return  # ο player είναι ανοιχτός (π.χ. κάποιος διαλέγει ταινία): άλλη φορά
+        if self.busy.is_set():
+            return
+        self.log(t("player_auto_update", name=self.tiles[address].name if address in self.tiles else address,
+                   old=info.get("version"), new=PLAYER_VERSION_CODE))
+        ok, output = adb_install_apk(address, bundled_player_apk())
+        self.log(f"adb install: {output}")
+        if ok:
+            adb_shell(address, f"appops set {PLAYER_PACKAGE} SYSTEM_ALERT_WINDOW allow")
 
     def _apply_tv_status(self, results: dict):
         self.tv_status.update(results)
@@ -1397,17 +1487,18 @@ class CastApp:
     def _toggle_details(self):
         self.details_visible = not self.details_visible
         # Το παράθυρο μεγαλώνει/μικραίνει, ώστε οι λεπτομέρειες να μην κρύβουν τις TV.
-        extra = 170
+        extra = ui.px(170)
         width, height = self.root.winfo_width(), self.root.winfo_height()
         if self.details_visible:
-            self.details_frame.pack(fill="x", padx=18, pady=(0, 4), side="bottom", before=self.tv_grid)
+            self.details_frame.pack(fill="x", padx=ui.px(18), pady=(0, ui.px(4)), side="bottom",
+                                    before=self.tv_canvas.master)
             self.details_btn.configure(text=t("details_hide"))
             room = self.root.winfo_screenheight() - self.root.winfo_rooty() - 60
             self.root.geometry(f"{width}x{min(height + extra, max(height, room))}")
         else:
             self.details_frame.pack_forget()
             self.details_btn.configure(text=t("details_show"))
-            self.root.geometry(f"{width}x{max(600, height - extra)}")
+            self.root.geometry(f"{width}x{max(ui.px(600), height - extra)}")
 
     def _enable_drop(self, widget):
         """Drag & drop αρχείου ή link οπουδήποτε στο παράθυρο."""
@@ -1551,25 +1642,28 @@ class CastApp:
             current.focus_force()
             return
         cfg = load_config()
-        dialog = tk.Toplevel(self.root)
+        dialog = ui.dark_dialog(self.root, t("settings_title"), resource_path("logo.ico"))
         self.settings_window = dialog
-        dialog.title(t("settings_title"))
         dialog.resizable(False, False)
         if not self.hidden:
             dialog.transient(self.root)
         dialog.attributes("-topmost", True)
-        try:
-            dialog.iconbitmap(resource_path("logo.ico"))
-        except tk.TclError:
-            pass
 
-        body = ttk.Frame(dialog, padding=16)
+        body = tk.Frame(dialog, bg=ui.BG)
         body.pack(fill="both", expand=True)
+        wrap = ui.px(440)
+        gap = ui.px(6)
 
-        ttk.Label(body, text=t("settings_target")).pack(anchor="w")
+        def heading(text: str, first: bool = False):
+            if not first:
+                ui.separator(body).pack(fill="x", pady=ui.px(14))
+            tk.Label(body, text=text, bg=ui.BG, fg=ui.MUTED, font=ui.FONT_SMALL, anchor="w", justify="left",
+                     wraplength=wrap).pack(fill="x", pady=(0, ui.px(4)))
+
+        heading(t("settings_target"), first=True)
         mode_var = tk.StringVar(value="ask" if cfg.get("target_mode") == "ask" else "default")
-        ttk.Radiobutton(body, text=t("settings_ask"), value="ask", variable=mode_var).pack(anchor="w", pady=(6, 0))
-        ttk.Radiobutton(body, text=t("settings_default"), value="default", variable=mode_var).pack(anchor="w", pady=(4, 0))
+        ui.radio(body, t("settings_ask"), mode_var, "ask", wraplength=wrap).pack(fill="x", pady=(gap, 0))
+        ui.radio(body, t("settings_default"), mode_var, "default", wraplength=wrap).pack(fill="x", pady=(gap, 0))
 
         choices = dict(self.devices)
         default_address = cfg.get("default_tv_address") or cfg.get("last_address") or ""
@@ -1582,26 +1676,25 @@ class CastApp:
                 tv_var.set(label)
         if not tv_var.get() and labels:
             tv_var.set(labels[0])
-        combo = ttk.Combobox(body, textvariable=tv_var, values=labels, state="readonly", width=48)
-        combo.pack(anchor="w", padx=(22, 0), pady=(4, 0))
+        combo = ttk.Combobox(body, textvariable=tv_var, values=labels, state="readonly", font=ui.FONT)
+        combo.pack(fill="x", padx=(ui.px(24), 0), pady=(gap, 0))
         if not labels:
-            ttk.Label(body, text=t("settings_no_tvs"), foreground="gray").pack(anchor="w", padx=(22, 0))
+            tk.Label(body, text=t("settings_no_tvs"), bg=ui.BG, fg=ui.DIM, font=ui.FONT_SMALL,
+                     anchor="w").pack(fill="x", padx=(ui.px(24), 0), pady=(ui.px(2), 0))
 
-        ttk.Separator(body).pack(fill="x", pady=12)
-        ttk.Label(body, text=t("settings_player")).pack(anchor="w")
+        heading(t("settings_player"))
         player_var = tk.StringVar(value="vlc" if cfg.get("player") == "vlc" else "tvmedia")
-        ttk.Radiobutton(body, text=t("settings_player_tvmedia"), value="tvmedia", variable=player_var).pack(anchor="w", pady=(6, 0))
-        ttk.Radiobutton(body, text=t("settings_player_vlc"), value="vlc", variable=player_var).pack(anchor="w", pady=(4, 0))
+        ui.radio(body, t("settings_player_tvmedia"), player_var, "tvmedia", wraplength=wrap).pack(fill="x", pady=(gap, 0))
+        ui.radio(body, t("settings_player_vlc"), player_var, "vlc", wraplength=wrap).pack(fill="x", pady=(gap, 0))
 
-        ttk.Separator(body).pack(fill="x", pady=12)
+        heading(t("settings_general"))
         start_var = tk.BooleanVar(value=winintegration.is_start_with_windows())
         tray_var = tk.BooleanVar(value=cfg.get("close_to_tray", True))
         menu_var = tk.BooleanVar(value=cfg.get("context_menu", True))
-        ttk.Checkbutton(body, text=t("settings_start_windows"), variable=start_var).pack(anchor="w")
-        ttk.Checkbutton(body, text=t("settings_close_tray"), variable=tray_var).pack(anchor="w", pady=(4, 0))
-        ttk.Checkbutton(body, text=t("settings_context_menu"), variable=menu_var).pack(anchor="w", pady=(4, 0))
         subsync_var = tk.BooleanVar(value=cfg.get("subtitle_autosync", True))
-        ttk.Checkbutton(body, text=t("settings_subsync"), variable=subsync_var).pack(anchor="w", pady=(4, 0))
+        for text, var in ((t("settings_start_windows"), start_var), (t("settings_close_tray"), tray_var),
+                          (t("settings_context_menu"), menu_var), (t("settings_subsync"), subsync_var)):
+            ui.check(body, text, var, wraplength=wrap).pack(fill="x", pady=(gap, 0))
 
         def save():
             values = {
@@ -1623,10 +1716,11 @@ class CastApp:
             self.status_var.set(t("settings_saved"))
             dialog.destroy()
 
-        buttons = ttk.Frame(body)
-        buttons.pack(fill="x", pady=(16, 0))
-        ttk.Button(buttons, text=t("cancel"), command=dialog.destroy).pack(side="right")
-        ttk.Button(buttons, text=t("save"), command=save).pack(side="right", padx=(0, 6))
+        buttons = tk.Frame(body, bg=ui.BG)
+        buttons.pack(fill="x", pady=(ui.px(20), 0))
+        ui.FlatButton(buttons, t("cancel"), dialog.destroy).pack(side="right")
+        ui.FlatButton(buttons, t("save"), save, kind="primary").pack(side="right", padx=(0, ui.px(8)))
+        dialog.bind("<Escape>", lambda e: dialog.destroy())
         self._center(dialog)
         dialog.focus_force()
 
@@ -1637,26 +1731,24 @@ class CastApp:
         if current and normalize_address(current) not in choices.values():
             choices[normalize_address(current)] = normalize_address(current)
 
-        dialog = tk.Toplevel(self.root)
-        dialog.title(t("picker_title"))
+        dialog = ui.dark_dialog(self.root, t("picker_title"), resource_path("logo.ico"))
         dialog.resizable(False, False)
         dialog.attributes("-topmost", True)
-        try:
-            dialog.iconbitmap(resource_path("logo.ico"))
-        except tk.TclError:
-            pass
 
-        body = ttk.Frame(dialog, padding=16)
+        body = tk.Frame(dialog, bg=ui.BG)
         body.pack(fill="both", expand=True)
-        ttk.Label(body, text=t("picker_label", name=source_name(source)), wraplength=380).pack(anchor="w")
-        listbox = tk.Listbox(body, height=max(3, min(8, len(choices))), width=52, exportselection=False)
-        listbox.pack(fill="x", pady=(8, 0))
+        tk.Label(body, text=t("picker_label", name=source_name(source)), bg=ui.BG, fg=ui.TEXT, font=ui.FONT,
+                 wraplength=ui.px(400), justify="left", anchor="w").pack(fill="x")
+        listbox = tk.Listbox(body, height=max(3, min(8, len(choices))), width=48, exportselection=False,
+                             bg=ui.SURFACE, fg=ui.TEXT, selectbackground=ui.ACCENT, selectforeground="#ffffff",
+                             relief="flat", highlightthickness=0, font=ui.FONT, activestyle="none", bd=ui.px(6))
+        listbox.pack(fill="x", pady=(ui.px(10), 0))
         for label in choices:
             listbox.insert(tk.END, label)
         if choices:
             listbox.selection_set(0)
         remember_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(body, text=t("picker_remember"), variable=remember_var).pack(anchor="w", pady=(8, 0))
+        ui.check(body, t("picker_remember"), remember_var).pack(fill="x", pady=(ui.px(10), 0))
 
         def play():
             selection = listbox.curselection()
@@ -1675,11 +1767,11 @@ class CastApp:
                 on_cancel()
 
         dialog.protocol("WM_DELETE_WINDOW", cancel)
-        buttons = ttk.Frame(body)
-        buttons.pack(fill="x", pady=(12, 0))
-        ttk.Button(buttons, text=t("cancel"), command=cancel).pack(side="right")
-        ttk.Button(buttons, text=t("picker_play"), command=play).pack(side="right", padx=(0, 6))
-        ttk.Button(buttons, text=t("refresh_btn"), command=self.refresh_devices).pack(side="left")
+        buttons = tk.Frame(body, bg=ui.BG)
+        buttons.pack(fill="x", pady=(ui.px(16), 0))
+        ui.FlatButton(buttons, t("cancel"), cancel).pack(side="right")
+        ui.FlatButton(buttons, t("picker_play"), play, kind="primary").pack(side="right", padx=(0, ui.px(8)))
+        ui.FlatButton(buttons, t("refresh_btn"), self.refresh_devices, kind="ghost").pack(side="left")
         listbox.bind("<Double-Button-1>", lambda e: play())
         dialog.bind("<Return>", lambda e: play())
         dialog.bind("<Escape>", lambda e: cancel())
@@ -1988,6 +2080,8 @@ class CastApp:
             if self.media_server is None:
                 self.media_server = MediaServer(secret=self.ipc_token)
                 self.media_server.on_hello = self._device_hello
+                self.media_server.player_apk = bundled_player_apk()
+                self.media_server.player_version = PLAYER_VERSION_CODE
             return self.media_server
 
     def _device_hello(self, ip: str):
@@ -2811,14 +2905,9 @@ class CastApp:
         done = threading.Event()
 
         def show():
-            dialog = tk.Toplevel(self.root)
-            dialog.title(t("player_dialog_title"))
+            dialog = ui.dark_dialog(self.root, t("player_dialog_title"), resource_path("logo.ico"))
             dialog.resizable(False, False)
             dialog.attributes("-topmost", True)
-            try:
-                dialog.iconbitmap(resource_path("logo.ico"))
-            except tk.TclError:
-                pass
 
             def choose(player: str | None):
                 result["player"] = player
@@ -2826,27 +2915,29 @@ class CastApp:
                 done.set()
 
             dialog.protocol("WM_DELETE_WINDOW", lambda: choose(None))
-            body = ttk.Frame(dialog, padding=18)
+            body = tk.Frame(dialog, bg=ui.BG)
             body.pack(fill="both", expand=True)
-            ttk.Label(body, text=t("player_dialog_text", player=t(f"player_name_{missing}")),
-                      wraplength=420, justify="left").pack(anchor="w")
+            wrap = ui.px(420)
+            tk.Label(body, text=t("player_dialog_text", player=t(f"player_name_{missing}")), bg=ui.BG,
+                     fg=ui.TEXT, font=ui.FONT, wraplength=wrap, justify="left", anchor="w").pack(fill="x")
 
             for player in ("tvmedia", "vlc"):
                 use_existing = player == installed_other
-                frame = ttk.Frame(body)
-                frame.pack(fill="x", pady=(12, 0))
+                card = tk.Frame(body, bg=ui.SURFACE, padx=ui.px(12), pady=ui.px(10))
+                card.pack(fill="x", pady=(ui.px(12), 0))
                 label = t("player_use_existing" if use_existing else "player_install",
                           player=t(f"player_name_{player}"))
-                button = ttk.Button(frame, text=label, command=lambda p=player: choose(p))
+                button = ui.FlatButton(card, label, lambda p=player: choose(p),
+                                       kind="primary" if player == "tvmedia" else "secondary")
                 button.pack(fill="x")
-                ttk.Label(frame, text=t(f"player_desc_{player}"), foreground="gray",
-                          wraplength=420, justify="left").pack(anchor="w", pady=(2, 0))
+                tk.Label(card, text=t(f"player_desc_{player}"), bg=ui.SURFACE, fg=ui.MUTED, font=ui.FONT_SMALL,
+                         wraplength=wrap - ui.px(24), justify="left", anchor="w").pack(fill="x", pady=(ui.px(6), 0))
                 if player == "tvmedia":
                     button.focus_set()
 
-            ttk.Label(body, text=t("player_dialog_note"), foreground="gray",
-                      wraplength=420, justify="left").pack(anchor="w", pady=(14, 0))
-            ttk.Button(body, text=t("cancel"), command=lambda: choose(None)).pack(anchor="e", pady=(12, 0))
+            tk.Label(body, text=t("player_dialog_note"), bg=ui.BG, fg=ui.DIM, font=ui.FONT_SMALL,
+                     wraplength=wrap, justify="left", anchor="w").pack(fill="x", pady=(ui.px(14), 0))
+            ui.FlatButton(body, t("cancel"), lambda: choose(None)).pack(anchor="e", pady=(ui.px(14), 0))
 
             dialog.update_idletasks()
             x = self.root.winfo_screenwidth() // 2 - dialog.winfo_width() // 2
@@ -3131,6 +3222,7 @@ def main():
     if forward_to_running_instance(token, source):
         return
 
+    ui.init_dpi()  # κοφτά γράμματα σε 125%/150% (όχι θολή μεγέθυνση από τα Windows)
     root = TkinterDnD.Tk() if TkinterDnD is not None else tk.Tk()
     # Από δεξί κλικ/συντόμευση ξεκινά στο tray: παίζει χωρίς να ανοίγει το παράθυρο.
     app = CastApp(root, token, start_hidden=minimized or bool(source))

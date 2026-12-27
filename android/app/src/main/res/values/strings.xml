@@ -124,4 +124,10 @@
     <string name="cast_kind_tvmedia">TVmedia Player</string>
     <string name="cast_kind_chromecast">Chromecast</string>
     <string name="cast_kind_dlna">Smart TV (DLNA)</string>
+    <string name="update_title">New version</string>
+    <string name="update_message">Your computer has a newer TVmedia Player. Update now? Your history, settings and downloaded movies stay.</string>
+    <string name="update_now">Update</string>
+    <string name="update_later">Later</string>
+    <string name="update_permission">Allow TVmedia Player to install updates, then go back.</string>
+    <string name="update_failed">The update didn\'t install: %1$s</string>
 </resources>

@@ -496,8 +496,9 @@ class MainActivity : Activity() {
             Downloads.addListener(this, downloadsListener)
             renderDownloads()
             // Λέει «γεια» στον υπολογιστή: στέλνει αμέσως ό,τι νέο έχει (video club, κανάλια).
-            PcLink.connect(this)
+            PcLink.connect(this) { pc -> if (pc != null && !isFinishing) Updater.check(this, pc) }
             Downloads.resumePending(this)
+            Updater.onResume(this)
         }
         // Άδειο ιστορικό: ανοίγει το video club ή τα κανάλια, αν υπάρχουν.
         if (!prefs.contains("tab") || (tab == TAB_HISTORY && historyCount == 0)) {

@@ -34,91 +34,98 @@ class LibraryWindow:
         self.win = tk.Toplevel(root)
         self.win.title(t("lib_window_title"))
         self.win.configure(bg=ui.BG)
-        self.win.geometry("980x620")
-        self.win.minsize(800, 480)
+        self.win.geometry(f"{ui.px(1000)}x{ui.px(660)}")
+        self.win.minsize(ui.px(680), ui.px(500))
         _set_icon(self.win, icon)
         self._build()
         self.show_library(library.load())
 
     def _build(self):
         top = tk.Frame(self.win, bg=ui.BG)
-        top.pack(fill="x", padx=16, pady=(14, 10))
-        tk.Label(top, text=t("lib_window_title"), bg=ui.BG, fg=ui.TEXT, font=ui.FONT_TITLE).pack(side="left")
-        self.scan_btn = ui.FlatButton(top, t("lib_scan"), lambda: self.on_scan(False), kind="primary")
-        self.scan_btn.pack(side="right")
-        ui.FlatButton(top, t("lib_rescan"), self._rescan_all, kind="ghost").pack(side="right", padx=(0, 6))
+        top.pack(fill="x", padx=ui.px(16), pady=(ui.px(14), ui.px(10)))
+        tk.Label(top, text=t("lib_window_title"), bg=ui.BG, fg=ui.TEXT, font=ui.FONT_TITLE).pack(side="left", anchor="n")
+        tools = ui.FlowRow(top, gap=6)
+        tools.pack(side="left", fill="x", expand=True, padx=(ui.px(16), 0))
+        self.scan_btn = ui.FlatButton(tools, t("lib_scan"), lambda: self.on_scan(False), kind="primary")
+        tools.add(ui.FlatButton(tools, t("lib_export"), self._export, kind="ghost"),
+                  ui.FlatButton(tools, t("lib_import"), self._import, kind="ghost"),
+                  ui.FlatButton(tools, t("lib_rescan"), self._rescan_all, kind="ghost"),
+                  self.scan_btn)
 
         # ρυθμίσεις: κλειδί TMDB + φάκελοι
-        settings = tk.Frame(self.win, bg=ui.SURFACE, padx=12, pady=10)
-        settings.pack(fill="x", padx=16)
+        settings = tk.Frame(self.win, bg=ui.SURFACE, padx=ui.px(12), pady=ui.px(10))
+        settings.pack(fill="x", padx=ui.px(16))
         tk.Label(settings, text=t("lib_key_label"), bg=ui.SURFACE, fg=ui.MUTED, font=ui.FONT_SMALL,
                  anchor="w").grid(row=0, column=0, sticky="w")
         key_row = tk.Frame(settings, bg=ui.SURFACE)
-        key_row.grid(row=1, column=0, sticky="ew", pady=(3, 8))
+        key_row.grid(row=1, column=0, sticky="ew", pady=(ui.px(3), ui.px(8)))
         self.key_var = tk.StringVar(value=self.get_config().get("tmdb_key", ""))
         key_entry = _entry(key_row, self.key_var, self.enable_clipboard)
-        key_entry.pack(side="left", fill="x", expand=True, ipady=4)
-        ui.FlatButton(key_row, t("lib_key_save"), self._save_key).pack(side="left", padx=(6, 0))
+        key_entry.pack(side="left", fill="x", expand=True, ipady=ui.px(4))
+        ui.FlatButton(key_row, t("lib_key_save"), self._save_key).pack(side="left", padx=(ui.px(6), 0))
         ui.FlatButton(key_row, t("lib_key_get"), lambda: webbrowser.open(TMDB_KEY_URL),
-                      kind="ghost").pack(side="left", padx=(6, 0))
+                      kind="ghost").pack(side="left", padx=(ui.px(6), 0))
 
         tk.Label(settings, text=t("lib_folders_label"), bg=ui.SURFACE, fg=ui.MUTED, font=ui.FONT_SMALL,
                  anchor="w").grid(row=2, column=0, sticky="w")
         folder_row = tk.Frame(settings, bg=ui.SURFACE)
-        folder_row.grid(row=3, column=0, sticky="ew", pady=(3, 0))
+        folder_row.grid(row=3, column=0, sticky="ew", pady=(ui.px(3), 0))
         self.folder_list = tk.Listbox(folder_row, height=3, bg=ui.BG, fg=ui.TEXT, selectbackground=ui.ACCENT,
                                       relief="flat", highlightthickness=0, font=ui.FONT, activestyle="none")
         self.folder_list.pack(side="left", fill="x", expand=True)
         buttons = tk.Frame(folder_row, bg=ui.SURFACE)
-        buttons.pack(side="left", padx=(6, 0), fill="y")
+        buttons.pack(side="left", padx=(ui.px(6), 0), fill="y")
         ui.FlatButton(buttons, t("lib_add_folder"), self._add_folder).pack(fill="x")
-        ui.FlatButton(buttons, t("lib_remove_folder"), self._remove_folder).pack(fill="x", pady=(4, 0))
+        ui.FlatButton(buttons, t("lib_remove_folder"), self._remove_folder).pack(fill="x", pady=(ui.px(4), 0))
         settings.columnconfigure(0, weight=1)
         self._show_folders()
 
         # βιβλιοθήκη
-        body = tk.Frame(self.win, bg=ui.SURFACE, padx=10, pady=10)
-        body.pack(fill="both", expand=True, padx=16, pady=(10, 0))
+        body = tk.Frame(self.win, bg=ui.SURFACE, padx=ui.px(10), pady=ui.px(10))
+        body.pack(fill="both", expand=True, padx=ui.px(16), pady=(ui.px(10), 0))
         head = tk.Frame(body, bg=ui.SURFACE)
         head.pack(fill="x")
-        self.count_label = tk.Label(head, bg=ui.SURFACE, fg=ui.MUTED, font=ui.FONT_SMALL, anchor="w")
-        self.count_label.pack(side="left")
-        ui.FlatButton(head, t("lib_fix"), self._fix_match, kind="ghost", font=ui.FONT_SMALL,
-                      padx=8, pady=2).pack(side="right")
-        ui.FlatButton(head, t("lib_web_delete"), self._delete_web, kind="ghost", font=ui.FONT_SMALL,
-                      padx=8, pady=2).pack(side="right", padx=(0, 4))
-        self.check_btn = ui.FlatButton(head, t("lib_web_check"), self._check_web, kind="ghost",
-                                       font=ui.FONT_SMALL, padx=8, pady=2)
-        self.check_btn.pack(side="right", padx=(0, 4))
+        # Αριστερά το πλήθος (κόβεται με «…» αν χρειαστεί), δεξιά τα εργαλεία (σε δεύτερη γραμμή αν δεν χωράνε).
+        head_tools = ui.FlowRow(head, bg=ui.SURFACE, gap=4)
+        head_tools.pack(side="right")
+        self.count_label = ui.ElidedLabel(head, bg=ui.SURFACE, fg=ui.MUTED, font=ui.FONT_SMALL)
+        self.count_label.pack(side="left", fill="x", expand=True, anchor="n", pady=(ui.px(3), 0))
         self.only_unmatched = tk.BooleanVar(value=False)
-        tk.Checkbutton(head, text=t("lib_only_unmatched"), variable=self.only_unmatched, command=self._fill,
-                       bg=ui.SURFACE, fg=ui.MUTED, selectcolor=ui.BG, activebackground=ui.SURFACE,
-                       activeforeground=ui.TEXT, font=ui.FONT_SMALL).pack(side="right", padx=(0, 8))
+        self.check_btn = ui.FlatButton(head_tools, t("lib_web_check"), self._check_web, kind="ghost",
+                                       font=ui.FONT_SMALL, padx=8, pady=2)
+        head_tools.add(ui.check(head_tools, t("lib_only_unmatched"), self.only_unmatched, bg=ui.SURFACE,
+                                command=self._fill, fg=ui.MUTED, font=ui.FONT_SMALL),
+                       self.check_btn,
+                       ui.FlatButton(head_tools, t("lib_web_delete"), self._delete_web, kind="ghost",
+                                     font=ui.FONT_SMALL, padx=8, pady=2),
+                       ui.FlatButton(head_tools, t("lib_fix"), self._fix_match, kind="ghost", font=ui.FONT_SMALL,
+                                     padx=8, pady=2))
 
         frame = tk.Frame(body, bg=ui.SURFACE)
-        frame.pack(fill="both", expand=True, pady=(6, 0))
+        frame.pack(fill="both", expand=True, pady=(ui.px(6), 0))
         columns = ("ok", "title", "year", "kind", "file")
         self.tree = ttk.Treeview(frame, columns=columns, show="headings", style="Ch.Treeview", selectmode="extended")
-        for column, title, width, stretch in (("ok", "", 30, False), ("title", t("lib_col_title"), 300, True),
+        for column, title, width, stretch in (("ok", "", 30, False), ("title", t("lib_col_title"), 160, True),
                                               ("year", t("lib_col_year"), 60, False),
                                               ("kind", t("lib_col_kind"), 110, False),
-                                              ("file", t("lib_col_file"), 300, True)):
+                                              ("file", t("lib_col_file"), 140, True)):
             self.tree.heading(column, text=title, anchor="w")
-            self.tree.column(column, width=width, stretch=stretch, anchor="w")
+            self.tree.column(column, width=ui.px(width), minwidth=ui.px(min(width, 40)), stretch=stretch, anchor="w")
         scroll = ttk.Scrollbar(frame, orient="vertical", command=self.tree.yview, style="Ch.Vertical.TScrollbar")
         self.tree.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")  # πρώτη: δεν χάνεται όταν στενεύει το παράθυρο
         self.tree.pack(side="left", fill="both", expand=True)
-        scroll.pack(side="left", fill="y")
         self.tree.bind("<Double-Button-1>", lambda e: self._fix_match())
         self.tree.bind("<Delete>", lambda e: self._delete_web())
         self.tree.bind("<Button-1>", lambda e: self.tree.focus_set(), add="+")
 
         bottom = tk.Frame(self.win, bg=ui.BG)
-        bottom.pack(fill="x", padx=16, pady=(8, 10))
-        self.status = tk.Label(bottom, bg=ui.BG, fg=ui.MUTED, font=ui.FONT_SMALL, anchor="w")
-        self.status.pack(side="left", fill="x", expand=True)
+        bottom.pack(fill="x", side="bottom", before=body, padx=ui.px(16), pady=(ui.px(8), ui.px(10)))
+        # Η σημείωση του TMDB πάντα ολόκληρη (το ζητάει το TMDB)· η κατάσταση παίρνει ό,τι μένει.
         tk.Label(bottom, text="This product uses the TMDB API but is not endorsed or certified by TMDB.",
                  bg=ui.BG, fg=ui.DIM, font=ui.FONT_SMALL).pack(side="right")
+        self.status = ui.ElidedLabel(bottom, bg=ui.BG, fg=ui.MUTED, font=ui.FONT_SMALL)
+        self.status.pack(side="left", fill="x", expand=True, padx=(0, ui.px(12)))
 
         setup_tree_style(self.win)
 
@@ -266,6 +273,38 @@ class LibraryWindow:
         self.show_library(data)
         self.on_change(data)
 
+    # ---------- εξαγωγή / εισαγωγή (μεταφορά σε άλλο PC) ----------
+
+    def _export(self):
+        if not library.load()["web"]:
+            messagebox.showinfo(t("lib_window_title"), t("lib_web_none"), parent=self.win)
+            return
+        path = filedialog.asksaveasfilename(parent=self.win, title=t("lib_export"),
+                                            initialfile="TVmedia-video-club.json", defaultextension=".json",
+                                            filetypes=[(t("lib_export_files"), "*.json")])
+        if not path:
+            return
+        try:
+            n = library.export_web(path)
+        except OSError as exc:
+            messagebox.showerror(t("lib_window_title"), t("lib_export_failed", error=exc), parent=self.win)
+            return
+        self.set_status(t("lib_exported", n=n, file=os.path.basename(path)))
+
+    def _import(self):
+        path = filedialog.askopenfilename(parent=self.win, title=t("lib_import"),
+                                          filetypes=[(t("lib_export_files"), "*.json")])
+        if not path:
+            return
+        try:
+            data, added, skipped = library.import_web(path)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror(t("lib_window_title"), t("lib_import_failed", error=exc), parent=self.win)
+            return
+        self.show_library(data)
+        self.on_change(data)
+        self.set_status(t("lib_imported", added=added, skipped=skipped))
+
     def _check_web(self):
         """Ποια link από το internet παίζουν ακόμα (όσα όχι, δεν πάνε στις TV)."""
         targets = self._selected_web() or [i for i in self.items if i.get("url")]
@@ -306,33 +345,31 @@ class MatchDialog:
         self.results: list[dict] = []
         win = self.win = tk.Toplevel(parent)
         win.title(t("lib_fix_title"))
-        win.configure(bg=ui.BG, padx=16, pady=12)
+        win.configure(bg=ui.BG, padx=ui.px(16), pady=ui.px(12))
         win.transient(parent)
         _set_icon(win, icon)
         tk.Label(win, text=(label or os.path.basename(path))[:100], bg=ui.BG, fg=ui.MUTED, font=ui.FONT_SMALL,
                  anchor="w").grid(row=0, column=0, columnspan=3, sticky="w")
         self.query = tk.StringVar(value=parsed["title"] + (f" {parsed['year']}" if parsed.get("year") else ""))
         entry = _entry(win, self.query, enable_clipboard, width=44)
-        entry.grid(row=1, column=0, sticky="ew", ipady=4, pady=(6, 0))
+        entry.grid(row=1, column=0, sticky="ew", ipady=ui.px(4), pady=(ui.px(6), 0))
         self.kind = tk.StringVar(value="tv" if parsed["type"] == "episode" else "movie")
         kinds = tk.Frame(win, bg=ui.BG)
-        kinds.grid(row=1, column=1, padx=(8, 0), pady=(6, 0))
+        kinds.grid(row=1, column=1, padx=(ui.px(8), 0), pady=(ui.px(6), 0))
         for value, label in (("movie", t("lib_movie")), ("tv", t("lib_series"))):
-            tk.Radiobutton(kinds, text=label, value=value, variable=self.kind, bg=ui.BG, fg=ui.TEXT,
-                           selectcolor=ui.SURFACE, activebackground=ui.BG, activeforeground=ui.TEXT,
-                           font=ui.FONT).pack(side="left")
-        ui.FlatButton(win, t("lib_search"), self.search, kind="primary").grid(row=1, column=2, padx=(8, 0),
-                                                                             pady=(6, 0), sticky="ns")
+            ui.radio(kinds, label, self.kind, value).pack(side="left", padx=(0, ui.px(10)))
+        ui.FlatButton(win, t("lib_search"), self.search, kind="primary").grid(row=1, column=2, padx=(ui.px(8), 0),
+                                                                             pady=(ui.px(6), 0), sticky="ns")
         self.listbox = tk.Listbox(win, height=10, bg=ui.SURFACE, fg=ui.TEXT, selectbackground=ui.ACCENT,
                                   relief="flat", highlightthickness=0, font=ui.FONT, activestyle="none")
-        self.listbox.grid(row=2, column=0, columnspan=3, sticky="nsew", pady=(10, 0))
+        self.listbox.grid(row=2, column=0, columnspan=3, sticky="nsew", pady=(ui.px(10), 0))
         self.listbox.bind("<Double-Button-1>", lambda e: self.choose())
         self.info = tk.Label(win, bg=ui.BG, fg=ui.MUTED, font=ui.FONT_SMALL, anchor="w")
-        self.info.grid(row=3, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        self.info.grid(row=3, column=0, columnspan=3, sticky="w", pady=(ui.px(6), 0))
         buttons = tk.Frame(win, bg=ui.BG)
-        buttons.grid(row=4, column=0, columnspan=3, sticky="e", pady=(10, 0))
+        buttons.grid(row=4, column=0, columnspan=3, sticky="e", pady=(ui.px(10), 0))
         ui.FlatButton(buttons, t("cancel"), win.destroy).pack(side="right")
-        ui.FlatButton(buttons, t("lib_choose"), self.choose, kind="primary").pack(side="right", padx=(0, 8))
+        ui.FlatButton(buttons, t("lib_choose"), self.choose, kind="primary").pack(side="right", padx=(0, ui.px(8)))
         win.columnconfigure(0, weight=1)
         win.bind("<Return>", lambda e: self.search())
         win.bind("<Escape>", lambda e: win.destroy())

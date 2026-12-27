@@ -23,7 +23,7 @@ object PcLink {
     @Volatile private var running = false
 
     /** Αποτέλεσμα: το όνομα και η IP του υπολογιστή, ή null αν δεν βρέθηκε. */
-    data class Pc(val name: String, val ip: String)
+    data class Pc(val name: String, val ip: String, val playerVersion: Int = 0)
 
     private fun prefs(context: Context) = context.getSharedPreferences("pc", Context.MODE_PRIVATE)
 
@@ -103,7 +103,8 @@ object PcLink {
         conn.outputStream.use { it.write("{}".toByteArray()) }
         val json = if (conn.responseCode == 200) JSONObject(conn.inputStream.bufferedReader().readText()) else null
         conn.disconnect()
-        json?.takeIf { it.optString("app") == "tvmedia-pc" }?.let { Pc(it.optString("name").ifBlank { ip }, ip) }
+        json?.takeIf { it.optString("app") == "tvmedia-pc" }
+            ?.let { Pc(it.optString("name").ifBlank { ip }, ip, it.optInt("player_version")) }
     } catch (e: Exception) {
         null
     }

@@ -61,11 +61,17 @@ object Device {
 class TVmediaApp : Application() {
     private var started = 0
     private val handler = Handler(Looper.getMainLooper())
-    private val stopReceiver = Runnable { if (started == 0) ReceiverService.stop(this) }
+    private val stopReceiver = Runnable {
+        if (started == 0) {
+            ReceiverService.stop(this)
+            Updater.onBackground(this)  // νέα έκδοση από τον υπολογιστή: τώρα που δεν τη βλέπεις
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         if (Device.isTv(this)) return
+        Updater.cleanup(this)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: Activity) {
                 started++

@@ -123,4 +123,10 @@
     <string name="cast_kind_tvmedia">TVmedia Player</string>
     <string name="cast_kind_chromecast">Chromecast</string>
     <string name="cast_kind_dlna">Έξυπνη TV (DLNA)</string>
+    <string name="update_title">Νέα έκδοση</string>
+    <string name="update_message">Ο υπολογιστής σου έχει νεότερο TVmedia Player. Να γίνει ενημέρωση; Το ιστορικό, οι ρυθμίσεις και οι ταινίες που κατέβασες μένουν.</string>
+    <string name="update_now">Ενημέρωση</string>
+    <string name="update_later">Αργότερα</string>
+    <string name="update_permission">Επίτρεψε στο TVmedia Player να εγκαθιστά ενημερώσεις και γύρνα πίσω.</string>
+    <string name="update_failed">Η ενημέρωση δεν έγινε: %1$s</string>
 </resources>
