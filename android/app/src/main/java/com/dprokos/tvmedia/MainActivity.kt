@@ -233,7 +233,7 @@ class MainActivity : Activity() {
         searchButton.isSelected = searching
         // TV: το κουμπί δείχνει τι ψάχνεις· στο κινητό είναι μόνο εικονίδιο.
         if (!Device.isTouch(this) || resources.configuration.orientation != android.content.res.Configuration.ORIENTATION_PORTRAIT) {
-            searchButton.text = if (searching) libraryTab.query else getString(R.string.library_search)
+            searchButton.text = if (searching) libraryTab.searchLabel else getString(R.string.library_search)
         } else if (Build.VERSION.SDK_INT >= 23) {
             // Κινητό όρθιο: μπλε εικονίδιο όσο ισχύει μια αναζήτηση.
             searchButton.compoundDrawableTintList = android.content.res.ColorStateList.valueOf(
@@ -253,26 +253,57 @@ class MainActivity : Activity() {
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
             inputType = android.text.InputType.TYPE_CLASS_TEXT
         }
-        val box = android.widget.FrameLayout(this).apply {
+        // Κατηγορία: κουμπί που ανοίγει λίστα (με το τηλεχειριστήριο πιο εύκολο από dropdown).
+        val genres = libraryTab.allGenres()
+        var genre = libraryTab.genre.takeIf { it in genres } ?: ""
+        val categoryButton = android.widget.Button(this).apply {
+            isAllCaps = false
+            fun label() {
+                text = getString(R.string.library_category,
+                    genre.ifEmpty { getString(R.string.library_category_all) })
+            }
+            label()
+            setOnClickListener {
+                val names = listOf(getString(R.string.library_category_all)) + genres
+                AlertDialog.Builder(this@MainActivity, R.style.Theme_TVmedia_Dialog)
+                    .setTitle(R.string.library_category_title)
+                    .setSingleChoiceItems(names.toTypedArray(), genres.indexOf(genre) + 1) { picker, which ->
+                        genre = if (which == 0) "" else genres[which - 1]
+                        label()
+                        picker.dismiss()
+                        // Τηλεχειριστήριο: αμέσως στο «Αναζήτηση», ένα OK και φεύγει.
+                        rootView.findViewById<View>(android.R.id.button1)?.requestFocus()
+                    }
+                    .show()
+            }
+            visibility = if (genres.isEmpty()) View.GONE else View.VISIBLE
+            nextFocusDownId = android.R.id.button1 // κάτω: «Αναζήτηση», όχι «Άκυρο»
+        }
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
             val pad = (20 * density).toInt()
             setPadding(pad, (8 * density).toInt(), pad, 0)
             addView(field)
+            addView(categoryButton, android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = (8 * density).toInt() })
         }
         val builder = AlertDialog.Builder(this, R.style.Theme_TVmedia_Dialog)
             .setTitle(R.string.library_search)
             .setView(box)
             .setPositiveButton(R.string.library_search, null)
             .setNegativeButton(android.R.string.cancel, null)
-        if (libraryTab.isSearching) builder.setNeutralButton(R.string.library_search_clear) { _, _ -> applySearch("") }
+        if (libraryTab.isSearching) builder.setNeutralButton(R.string.library_search_clear) { _, _ -> applySearch("", "") }
         val dialog = builder.create()
         fun submit() {
             val text = field.text.toString().trim()
-            if (text.isNotEmpty() && !applySearch(text)) {
-                Toast.makeText(this, getString(R.string.library_search_none, text), Toast.LENGTH_SHORT).show()
+            if ((text.isNotEmpty() || genre.isNotEmpty()) && !applySearch(text, genre)) {
+                val what = listOf(text, genre).filter { it.isNotEmpty() }.joinToString(" · ")
+                Toast.makeText(this, getString(R.string.library_search_none, what), Toast.LENGTH_SHORT).show()
                 return
             }
             dialog.dismiss()
-            if (text.isEmpty()) applySearch("")
+            if (text.isEmpty() && genre.isEmpty()) applySearch("", "")
         }
         field.setOnEditorActionListener { _, _, _ -> submit(); true }
         dialog.setOnShowListener {
@@ -283,8 +314,8 @@ class MainActivity : Activity() {
         dialog.show()
     }
 
-    private fun applySearch(text: String): Boolean {
-        if (!libraryTab.search(text)) return false
+    private fun applySearch(text: String, genre: String): Boolean {
+        if (!libraryTab.search(text, genre)) return false
         updateSearchButton()
         libraryTab.focus()
         return true
@@ -294,7 +325,7 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         // Πίσω με ενεργή αναζήτηση: ξανά όλο το video club (όχι έξοδος).
         if (tab == TAB_LIBRARY && libraryTab.isSearching) {
-            applySearch("")
+            applySearch("", "")
             return
         }
         @Suppress("DEPRECATION")

@@ -52,6 +52,9 @@
     <string name="library_search_clear">Show all</string>
     <string name="library_search_none">Nothing found for “%1$s”</string>
     <string name="library_search_results">Results for “%1$s”</string>
+    <string name="library_category">Category: %1$s</string>
+    <string name="library_category_all">All categories</string>
+    <string name="library_category_title">Category</string>
     <string name="library_episodes_row">Episodes</string>
     <string name="library_recent">Recently added</string>
     <string name="library_movies">Movies</string>

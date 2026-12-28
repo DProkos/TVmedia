@@ -47,7 +47,7 @@ except Exception:  # χωρίς drag & drop αν λείπει η βιβλιοθ�
     TkinterDnD = None
 
 APP_NAME = "TVmedia"
-APP_VERSION = "1.8.4"
+APP_VERSION = "1.8.5"
 
 VLC_PACKAGE_ACTIVITY = "org.videolan.vlc/org.videolan.vlc.gui.video.VideoPlayerActivity"
 VLC_PACKAGE_NAME = "org.videolan.vlc"
@@ -57,7 +57,7 @@ VLC_PACKAGE_NAME = "org.videolan.vlc"
 # είναι μικρότερο από αυτό.
 PLAYER_PACKAGE = "com.dprokos.tvmedia"
 PLAYER_ACTIVITY = f"{PLAYER_PACKAGE}/.PlayerActivity"
-PLAYER_VERSION_CODE = 18
+PLAYER_VERSION_CODE = 19
 CHANNELS_MIN_PLAYER = 9  # από αυτή την έκδοση ο player δέχεται λίστα καναλιών
 LIBRARY_MIN_PLAYER = 10  # ... και τη βιβλιοθήκη του video club
 PLAYER_UPDATE_INTERVAL = 600  # δευτερόλεπτα ανάμεσα σε αυτόματες ενημερώσεις του player σε μία TV
@@ -1123,6 +1123,10 @@ class CastApp:
         self.details_text.configure(state="disabled")
         if details_visible:
             self._toggle_details()
+        # Οι περιγραφές του video club (TMDB) έρχονται στη γλώσσα της εφαρμογής: ξανά τώρα,
+        # όχι στην επόμενη σάρωση (30 λεπτά).
+        if load_config().get("library_folders"):
+            self.scan_library(False, quiet=True)
         self._set_busy(self.busy.is_set())
         if self.discovering:
             self.refresh_btn.state(["disabled"])
@@ -1313,6 +1317,10 @@ class CastApp:
         entries = dict(load_config().get("known_tvs", {}))
         for label, address in self.devices.items():
             entries[address] = label.rsplit("  (", 1)[0]
+        # Όνομα που έδωσε ο χρήστης (δεξί κλικ → Μετονομασία): δεν το σβήνει η αναζήτηση.
+        for address, name in load_config().get("tv_names", {}).items():
+            if address in entries and name:
+                entries[address] = name
         return dict(sorted(entries.items(), key=lambda item: item[1].casefold()))
 
     def _rebuild_tiles(self):
@@ -1326,7 +1334,7 @@ class CastApp:
             if tile is None:
                 tile = ui.TvTile(self.tv_grid, address, name, texts, on_select=self._set_address,
                                  on_toggle=self._tv_toggle, on_stop=self._tv_stop, on_install=self._tv_install,
-                                 on_adb_info=self.show_adb_info)
+                                 on_adb_info=self.show_adb_info, on_menu=self._tv_menu)
                 tile.update_status(self.tv_status.get(address, {"kind": "checking"}))
                 self.tiles[address] = tile
             elif tile.name != name:
@@ -1334,6 +1342,52 @@ class CastApp:
                 tile.name_label.configure(text=name)
         self._layout_tiles()
         self._sync_selection()
+
+    def _tv_menu(self, address: str, event):
+        self._set_address(address)
+        menu = tk.Menu(self.root, tearoff=0)
+        menu.add_command(label=t("tv_rename"), command=lambda: self._rename_tv(address))
+        menu.add_command(label=t("tv_delete"), command=lambda: self._forget_tv(address))
+        menu.tk_popup(event.x_root, event.y_root)
+
+    def _rename_tv(self, address: str):
+        import channels_ui
+        tile = self.tiles.get(address)
+        current = tile.name if tile else host_of(address)
+        name = channels_ui.ask_text(self.root, t("tv_rename_title"), t("tv_rename_prompt"), current,
+                                    icon=resource_path("logo.ico"), enable_clipboard=self._enable_clipboard)
+        if name is None:
+            return
+        names = dict(load_config().get("tv_names", {}))
+        if name.strip():
+            names[address] = name.strip()
+        else:
+            names.pop(address, None)  # κενό: ξανά το αρχικό όνομα της συσκευής
+        update_config(tv_names=names)
+        self._rebuild_tiles()
+
+    def _forget_tv(self, address: str):
+        """Βγάζει μια συσκευή από τη λίστα (π.χ. κινητό που συνδέθηκε μία φορά)."""
+        tile = self.tiles.get(address)
+        name = tile.name if tile else host_of(address)
+        if not messagebox.askyesno(t("tv_delete_title"), t("tv_delete_q", name=name), parent=self.root):
+            return
+        cfg = load_config()
+        known = dict(cfg.get("known_tvs", {}))
+        known.pop(address, None)
+        names = dict(cfg.get("tv_names", {}))
+        names.pop(address, None)
+        macs = dict(cfg.get("tv_macs", {}))
+        macs.pop(host_of(address), None)
+        changes = {key: "" for key in ("default_tv_address", "last_address") if cfg.get(key) == address}
+        update_config(known_tvs=known, tv_names=names, tv_macs=macs, **changes)
+        self.devices = {label: a for label, a in self.devices.items() if a != address}
+        self.tv_status.pop(address, None)
+        typed = self.adb_address_entry.get().strip()
+        if typed and normalize_address(typed) == address:
+            self._set_address("")
+        self._rebuild_tiles()
+        self._log_detail(t("tv_deleted", name=name))
 
     def _tv_canvas_resized(self, event):
         self.tv_canvas.itemconfigure(self._tv_window, width=event.width)
@@ -1810,9 +1864,7 @@ class CastApp:
             while self.discovering and time.time() < deadline:
                 time.sleep(0.3)
         cfg = load_config()
-        tvs = {address: name for address, name in cfg.get("known_tvs", {}).items()}
-        for label, address in dict(self.devices).items():
-            tvs[address] = label.rsplit("  (", 1)[0]
+        tvs = self._tv_entries()
         default = ""
         if cfg.get("target_mode") != "ask":
             default = cfg.get("default_tv_address") or cfg.get("last_address") or ""
@@ -1997,8 +2049,12 @@ class CastApp:
             cfg = load_config()
             known = cfg.get("known_tvs", {})
             changes = {}
+            names = dict(cfg.get("tv_names", {}))
             for old, new in (moved or {}).items():
                 known.pop(old, None)
+                if old in names:  # το όνομα που έδωσε ο χρήστης ακολουθεί τη νέα IP
+                    names[new] = names.pop(old)
+                    changes["tv_names"] = names
                 self._log_detail(t("tv_moved", old=host_of(old), new=host_of(new)))
                 for key in ("default_tv_address", "last_address"):
                     if cfg.get(key) == old:

@@ -58,9 +58,9 @@ In the app, a TV that works without ADB shows **"No ADB ⓘ"**; click it for det
 
 1. Open **TVmedia**. Your TVs appear as small screens. Click one to choose where to play.
 2. Add a video: paste a link, press **📂 File...**, or drag a file or link into the window.
-3. Press **▶ Play on "…"** (or Enter). The TV's screen in the app shows what's playing; use **‖** / **▶** to pause or resume and **■** to stop.
+3. Press **▶ Play on "…"** (or Enter). The TV's screen in the app shows what's playing; use **‖** / **▶** to pause or resume and **■** to stop. Right-click a device to **Rename…** it or **Delete…** it from the list (for example, a phone you connected only once).
 
-**Language:** the app starts in your Windows language. Switch it from the **Language / Γλώσσα** menu. The extension and the TV player follow the browser's and the TV's language.
+**Language:** the app starts in your Windows language. Switch it from the **Language / Γλώσσα** menu. The extension and the TV player follow the browser's and the TV's language. Video club descriptions and genres come from TMDB in the app's language, and update as soon as you switch it.
 
 **Settings:** default TV or ask every time, start with Windows, keep running in the tray when closed, right-click *Play to TV (TVmedia)* for video and subtitle files, and the TV player (TVmedia Player or VLC).
 
@@ -83,7 +83,7 @@ TVmedia must be running for the extension to work. The extension only talks to `
 - The home screen lists recent videos. **OK** plays, **long-press OK** or **Menu** gives *Continue from…*, *Start over* and *Remove*.
 - While playing: **◀** back 10 s, **▶** forward 30 s, **OK** pause, **Back** shows or hides the controls, **CC** turns subtitles on or off. The **Subtitles** button at the top right (shown with the controls) or **Menu** opens: *Sync automatically with the audio* (done by TVmedia on the PC, for videos played from it), *Sync manually* and subtitles on/off. In manual sync (also **▲** with the controls hidden), **◀ ▶** move them 0.25 s earlier or later, **▲ ▼** 1 s, **OK** done.
 - Subtitles in the TV's language turn on by themselves. The subtitles button in the controls switches language.
-- **Video club** tab: move through the rows; the top shows the selected title. **OK** plays (continues where you stopped), **Menu** or **long-press OK** gives *Start over*. A series opens its seasons and episodes. **🔍 Search** (top right, or the remote's search key) finds movies, series and episodes by title, with or without accents and in Greeklish too; **Back** shows everything again.
+- **Video club** tab: move through the rows; the top shows the selected title. **OK** plays (continues where you stopped), **Menu** or **long-press OK** gives *Start over*. A series opens its seasons and episodes. **🔍 Search** (top right, or the remote's search key) finds movies, series and episodes by title, with or without accents and in Greeklish too. **Category** narrows it to one genre (on its own, it shows the whole genre). **Back** shows everything again.
 - **Channels** tab: categories on the left, channels on the right. While watching a channel, **▲ ▼** or **CH+ / CH−** change channel and the **number keys** jump straight to one.
 
 ### TVmedia Player on a phone or tablet

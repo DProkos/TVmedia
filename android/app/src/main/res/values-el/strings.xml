@@ -51,6 +51,9 @@
     <string name="library_search_clear">Όλα</string>
     <string name="library_search_none">Δεν βρέθηκε τίποτα για «%1$s»</string>
     <string name="library_search_results">Αποτελέσματα για «%1$s»</string>
+    <string name="library_category">Κατηγορία: %1$s</string>
+    <string name="library_category_all">Όλες οι κατηγορίες</string>
+    <string name="library_category_title">Κατηγορία</string>
     <string name="library_episodes_row">Επεισόδια</string>
     <string name="library_recent">Πρόσφατα</string>
     <string name="library_movies">Ταινίες</string>

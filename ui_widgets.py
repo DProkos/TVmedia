@@ -373,7 +373,7 @@ class TvTile(tk.Frame):
     SCREEN_H = 112
 
     def __init__(self, parent, address: str, name: str, texts: dict, on_select, on_toggle, on_stop,
-                 on_install, on_adb_info=None):
+                 on_install, on_adb_info=None, on_menu=None):
         super().__init__(parent, bg=SURFACE, padx=px(10), pady=px(10), cursor="hand2")
         self.SCREEN_H = px(self.SCREEN_H)
         self.address = address
@@ -410,6 +410,8 @@ class TvTile(tk.Frame):
 
         for widget in (self, self.canvas, footer, info, self.name_label, self.state_label):
             widget.bind("<Button-1>", lambda e: on_select(self.address))
+            if on_menu is not None:  # δεξί κλικ: μετονομασία / διαγραφή
+                widget.bind("<Button-3>", lambda e: on_menu(self.address, e))
         self.canvas.bind("<Configure>", lambda e: self._draw())
         self.update_status(self.status)
 

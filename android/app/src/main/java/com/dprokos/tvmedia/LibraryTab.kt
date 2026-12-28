@@ -65,13 +65,34 @@ class LibraryTab(private val activity: Activity, root: View) {
     var query: String = ""
         private set
 
-    val isSearching get() = query.isNotBlank()
+    /** Η κατηγορία (είδος του TMDB) του φίλτρου («» = όλες). */
+    var genre: String = ""
+        private set
 
-    /** Ψάχνει σε τίτλους ταινιών, σειρών και επεισοδίων. false αν δεν βρέθηκε τίποτα (μένει ό,τι ήταν). */
-    fun search(text: String): Boolean {
+    val isSearching get() = query.isNotBlank() || genre.isNotBlank()
+
+    /** Το κείμενο του κουμπιού της αναζήτησης: «matrix · Δράση». */
+    val searchLabel get() = listOf(query, genre).filter { it.isNotBlank() }.joinToString(" · ")
+
+    /** Όλα τα είδη του video club, όσα έχουν τα περισσότερα πρώτα. */
+    fun allGenres(): List<String> {
+        val catalog = LibraryStore.get(activity)
+        return (catalog.movies.flatMap { it.genres } + catalog.series.flatMap { it.genres })
+            .filter { it.isNotBlank() }.groupingBy { it }.eachCount()
+            .entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+            .map { it.key }
+    }
+
+    /**
+     * Ψάχνει σε τίτλους ταινιών, σειρών και επεισοδίων, μόνο στην κατηγορία [category] αν δοθεί.
+     * false αν δεν βρέθηκε τίποτα (μένει ό,τι ήταν).
+     */
+    fun search(text: String, category: String = ""): Boolean {
         val q = text.trim()
-        if (q.isNotEmpty() && searchRows(LibraryStore.get(activity), q).isEmpty()) return false
+        val g = category.trim()
+        if ((q.isNotEmpty() || g.isNotEmpty()) && searchRows(LibraryStore.get(activity), q, g).isEmpty()) return false
         query = q
+        genre = g
         focusRow = 0
         focusColumn = 0
         render()
@@ -79,7 +100,7 @@ class LibraryTab(private val activity: Activity, root: View) {
         return true
     }
 
-    private fun searchRows(catalog: LibraryCatalog, q: String): List<Row> {
+    private fun searchRows(catalog: LibraryCatalog, q: String, g: String): List<Row> {
         val words = normalize(q).split(' ').filter { it.isNotBlank() }
         val latin = words.map { greeklish(it) }
         fun matches(vararg texts: String): Boolean {
@@ -89,14 +110,18 @@ class LibraryTab(private val activity: Activity, root: View) {
             val hayLatin = greeklish(hay)
             return latin.all { hayLatin.contains(it) }
         }
-        val movies = catalog.movies.filter { matches(it.title, it.year.takeIf { y -> y > 0 }?.toString() ?: "") }
+        fun inGenre(genres: List<String>) = g.isEmpty() || g in genres
+        val movies = catalog.movies.filter { inGenre(it.genres) && matches(it.title, it.year.takeIf { y -> y > 0 }?.toString() ?: "") }
             .map { Poster.Movie(it) }
-        val shows = catalog.series.filter { matches(it.title) }.map { Poster.Show(it) }
-        // Επεισόδια μόνο όταν ταιριάζει ο τίτλος τους (όχι όλα τα επεισόδια μιας σειράς που βρέθηκε).
-        val episodes = catalog.series.filter { !matches(it.title) }.flatMap { it.episodes }
+        val series = catalog.series.filter { inGenre(it.genres) }
+        val shows = series.filter { matches(it.title) }.map { Poster.Show(it) }
+        // Επεισόδια μόνο όταν ταιριάζει ο τίτλος τους (όχι όλα τα επεισόδια μιας σειράς που βρέθηκε)·
+        // μόνο κατηγορία, χωρίς κείμενο: φτάνουν οι σειρές.
+        val episodes = if (words.isEmpty()) emptyList() else series.filter { !matches(it.title) }.flatMap { it.episodes }
             .filter { matches(it.series, it.episodeTitle, it.code) }.map { Poster.Episode(it) }
         val list = mutableListOf<Row>()
-        val head = activity.getString(R.string.library_search_results, q)
+        val head = listOfNotNull(q.takeIf { it.isNotEmpty() }?.let { activity.getString(R.string.library_search_results, it) },
+            g.takeIf { it.isNotEmpty() }).joinToString(" · ")
         if (movies.isNotEmpty()) list += Row("$head · " + activity.getString(R.string.library_movies), movies)
         if (shows.isNotEmpty()) list += Row("$head · " + activity.getString(R.string.library_series), shows)
         if (episodes.isNotEmpty()) list += Row("$head · " + activity.getString(R.string.library_episodes_row), episodes)
@@ -130,7 +155,7 @@ class LibraryTab(private val activity: Activity, root: View) {
         heroTitle.removeCallbacks(heroTask)
         pendingHero = null
         if (isSearching) {
-            val found = searchRows(catalog, query)
+            val found = searchRows(catalog, query, genre)
             if (found.isNotEmpty()) {
                 rowsAdapter.submit(found)
                 if (focusRow >= found.size) {
@@ -141,6 +166,7 @@ class LibraryTab(private val activity: Activity, root: View) {
                 return
             }
             query = "" // π.χ. σβήστηκε από τον υπολογιστή: πίσω σε όλο το video club
+            genre = ""
         }
         val list = mutableListOf<Row>()
         // Συνέχισε: ό,τι της βιβλιοθήκης έμεινε στη μέση, πιο πρόσφατα πρώτα.
