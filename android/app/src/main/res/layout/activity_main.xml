@@ -12,50 +12,75 @@
     android:paddingEnd="48dp"
     android:paddingBottom="20dp">
 
+    <!-- Μία λεπτή σειρά πάνω: λογότυπο, καρτέλες (με εικονίδιο), Αναζήτηση, διεύθυνση της TV.
+         (Πριν ήταν δύο σειρές με μεγάλα γράμματα: έτρωγαν χώρο από τις αφίσες και τα κανάλια.) -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:layout_marginBottom="14dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
         <ImageView
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:contentDescription="@null"
+            android:layout_width="30dp"
+            android:layout_height="30dp"
+            android:layout_marginEnd="14dp"
+            android:contentDescription="@string/app_name"
             android:src="@drawable/logo" />
 
         <TextView
+            android:id="@+id/tab_history"
+            style="@style/HomeTab.Compact"
+            android:drawableStart="@drawable/ic_cat_continue"
+            android:text="@string/home_title" />
+
+        <TextView
+            android:id="@+id/tab_library"
+            style="@style/HomeTab.Compact"
+            android:layout_marginStart="6dp"
+            android:drawableStart="@drawable/ic_cat_movies"
+            android:text="@string/tab_library" />
+
+        <TextView
+            android:id="@+id/tab_channels"
+            style="@style/HomeTab.Compact"
+            android:layout_marginStart="6dp"
+            android:drawableStart="@drawable/ic_cat_series"
+            android:text="@string/tab_channels" />
+
+        <TextView
+            android:id="@+id/tab_downloads"
+            style="@style/HomeTab.Compact"
+            android:layout_marginStart="6dp"
+            android:drawableStart="@drawable/ic_line_download"
+            android:text="@string/tab_downloads"
+            android:visibility="gone" />
+
+        <View
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
-            android:layout_weight="1"
-            android:fontFamily="sans-serif-medium"
-            android:text="@string/app_name"
-            android:textColor="@color/text"
-            android:textSize="20sp" />
+            android:layout_height="1dp"
+            android:layout_weight="1" />
 
         <TextView
             android:id="@+id/search_button"
-            style="@style/HomeTab"
-            android:layout_marginEnd="16dp"
-            android:drawableStart="@drawable/ic_search"
-            android:drawablePadding="8dp"
-            android:drawableTint="@color/tab_text"
-            android:paddingStart="14dp"
-            android:paddingEnd="18dp"
-            android:paddingTop="6dp"
-            android:paddingBottom="6dp"
+            style="@style/HomeTab.Compact"
+            android:layout_marginStart="12dp"
+            android:drawableStart="@drawable/ic_line_search"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:maxWidth="190dp"
             android:text="@string/library_search"
-            android:textSize="17sp"
             android:visibility="gone" />
 
         <TextView
             android:id="@+id/tv_address"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginStart="14dp"
             android:fontFamily="sans-serif-condensed"
+            android:maxLines="1"
             android:textColor="@color/text_muted"
-            android:textSize="16sp" />
+            android:textSize="14sp" />
 
         <ImageView
             android:id="@+id/settings_button"
@@ -66,40 +91,6 @@
             android:padding="10dp"
             android:src="@drawable/ic_settings"
             android:tint="@color/text_muted"
-            android:visibility="gone" />
-    </LinearLayout>
-
-    <!-- Καρτέλες: ιστορικό / κανάλια -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="-14dp"
-        android:layout_marginTop="18dp"
-        android:layout_marginBottom="12dp"
-        android:orientation="horizontal">
-
-        <TextView
-            android:id="@+id/tab_history"
-            style="@style/HomeTab"
-            android:text="@string/home_title" />
-
-        <TextView
-            android:id="@+id/tab_library"
-            style="@style/HomeTab"
-            android:layout_marginStart="8dp"
-            android:text="@string/tab_library" />
-
-        <TextView
-            android:id="@+id/tab_channels"
-            style="@style/HomeTab"
-            android:layout_marginStart="8dp"
-            android:text="@string/tab_channels" />
-
-        <TextView
-            android:id="@+id/tab_downloads"
-            style="@style/HomeTab"
-            android:layout_marginStart="8dp"
-            android:text="@string/tab_downloads"
             android:visibility="gone" />
     </LinearLayout>
 

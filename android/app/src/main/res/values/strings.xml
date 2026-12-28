@@ -49,11 +49,32 @@
     <string name="tab_library">Video club</string>
     <string name="library_search">Search</string>
     <string name="library_search_hint">Movie, series or episode</string>
-    <string name="library_search_clear">Show all</string>
-    <string name="library_search_none">Nothing found for “%1$s”</string>
     <string name="library_search_results">Results for “%1$s”</string>
-    <string name="library_category">Category: %1$s</string>
-    <string name="library_category_all">All categories</string>
+    <string name="library_search_title">Search the video club</string>
+    <string name="library_search_hint_tv">Press OK to type a title</string>
+    <string name="library_category_everything">All</string>
+    <string name="library_search_reset">Clear</string>
+    <string name="library_search_zero">Nothing matches</string>
+    <string name="library_search_zero_hint">Try fewer letters, or check the spelling.</string>
+    <string name="library_search_zero_hint_genre">Try another category, or fewer letters.</string>
+    <string name="library_show_everything">Show the whole video club</string>
+    <string name="library_and">" and "</string>
+    <plurals name="library_show_n">
+        <item quantity="one">Show it</item>
+        <item quantity="other">Show all %d</item>
+    </plurals>
+    <plurals name="library_count_movies">
+        <item quantity="one">%d movie</item>
+        <item quantity="other">%d movies</item>
+    </plurals>
+    <plurals name="library_count_series">
+        <item quantity="one">%d series</item>
+        <item quantity="other">%d series</item>
+    </plurals>
+    <plurals name="library_count_episodes">
+        <item quantity="one">%d episode</item>
+        <item quantity="other">%d episodes</item>
+    </plurals>
     <string name="library_category_title">Category</string>
     <string name="library_episodes_row">Episodes</string>
     <string name="library_recent">Recently added</string>

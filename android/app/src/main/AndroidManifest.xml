@@ -69,6 +69,12 @@
             android:name=".SeriesActivity"
             android:exported="false" />
 
+        <!-- Αναζήτηση στο video club. stateHidden: στην TV το πληκτρολόγιο ανοίγει μόνο με OK. -->
+        <activity
+            android:name=".SearchActivity"
+            android:exported="false"
+            android:windowSoftInputMode="stateHidden|adjustResize" />
+
         <!-- Κινητό/tablet: μια ταινία, με Play και Κατέβασμα -->
         <activity
             android:name=".DetailsActivity"

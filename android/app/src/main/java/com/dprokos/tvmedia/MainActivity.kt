@@ -21,7 +21,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import android.text.format.Formatter
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.offline.Download
@@ -114,13 +113,25 @@ class MainActivity : Activity() {
         libraryTab = LibraryTab(this, librarySection)
         searchButton = findViewById(R.id.search_button)
         searchButton.setOnClickListener { showSearch() }
+        // Πάνω σειρά (TV/tablet οριζόντια): τα εικονίδια στο μέγεθος του κειμένου.
+        for (view in listOf(tabHistory, tabLibrary, tabChannels, tabDownloads, searchButton)) fitStartIcon(view)
         if (!Device.isTouch(this)) {
-            // TV: αφίσες ↑ καρτέλα «Video club» ↑ Αναζήτηση (και ↓ πίσω), χωρίς άλλαγμα καρτέλας στη διαδρομή.
+            // TV: αφίσες ↑ καρτέλα «Video club» (χωρίς άλλαγμα καρτέλας στη διαδρομή)· η Αναζήτηση
+            // είναι στην ίδια σειρά με τις καρτέλες, δεξιά· ↓ από εκεί πάει στις αφίσες.
             libraryTab.onUpFromTop = { tabLibrary.requestFocus() }
+            // «Video club» ↑ Αναζήτηση και ← πίσω, χωρίς να περάσεις από τα «Κανάλια» (θα άλλαζε καρτέλα).
             tabLibrary.nextFocusUpId = R.id.search_button
-            searchButton.nextFocusDownId = R.id.tab_library
-            searchButton.nextFocusLeftId = R.id.search_button
+            searchButton.nextFocusLeftId = R.id.tab_library
             searchButton.nextFocusRightId = R.id.search_button
+            searchButton.nextFocusUpId = R.id.search_button
+            searchButton.setOnKeyListener { _, keyCode, event ->
+                if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN && event.action == KeyEvent.ACTION_DOWN && tab == TAB_LIBRARY) {
+                    libraryTab.focus()
+                    true
+                } else {
+                    false
+                }
+            }
         }
         channelsSection = findViewById(R.id.channels_section)
         channelsEmpty = findViewById(R.id.channels_empty)
@@ -244,74 +255,23 @@ class MainActivity : Activity() {
     private fun showSearch() {
         if (libraryTab.isEmpty) return
         if (tab != TAB_LIBRARY) showTab(TAB_LIBRARY)
-        val density = resources.displayMetrics.density
-        val field = android.widget.EditText(this).apply {
-            setSingleLine()
-            hint = getString(R.string.library_search_hint)
-            setText(libraryTab.query)
-            setSelection(text.length)
-            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
-            inputType = android.text.InputType.TYPE_CLASS_TEXT
+        @Suppress("DEPRECATION")
+        startActivityForResult(Intent(this, SearchActivity::class.java)
+            .putExtra(SearchActivity.EXTRA_QUERY, libraryTab.query)
+            .putExtra(SearchActivity.EXTRA_GENRE, libraryTab.genre), REQUEST_SEARCH)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_SEARCH) return
+        if (resultCode == RESULT_OK && data != null) {
+            applySearch(data.getStringExtra(SearchActivity.EXTRA_QUERY).orEmpty(),
+                data.getStringExtra(SearchActivity.EXTRA_GENRE).orEmpty())
+        } else {
+            searchButton.post { if (libraryTab.isSearching) libraryTab.focus() else searchButton.requestFocus() }
         }
-        // Κατηγορία: κουμπί που ανοίγει λίστα (με το τηλεχειριστήριο πιο εύκολο από dropdown).
-        val genres = libraryTab.allGenres()
-        var genre = libraryTab.genre.takeIf { it in genres } ?: ""
-        val categoryButton = android.widget.Button(this).apply {
-            isAllCaps = false
-            fun label() {
-                text = getString(R.string.library_category,
-                    genre.ifEmpty { getString(R.string.library_category_all) })
-            }
-            label()
-            setOnClickListener {
-                val names = listOf(getString(R.string.library_category_all)) + genres
-                AlertDialog.Builder(this@MainActivity, R.style.Theme_TVmedia_Dialog)
-                    .setTitle(R.string.library_category_title)
-                    .setSingleChoiceItems(names.toTypedArray(), genres.indexOf(genre) + 1) { picker, which ->
-                        genre = if (which == 0) "" else genres[which - 1]
-                        label()
-                        picker.dismiss()
-                        // Τηλεχειριστήριο: αμέσως στο «Αναζήτηση», ένα OK και φεύγει.
-                        rootView.findViewById<View>(android.R.id.button1)?.requestFocus()
-                    }
-                    .show()
-            }
-            visibility = if (genres.isEmpty()) View.GONE else View.VISIBLE
-            nextFocusDownId = android.R.id.button1 // κάτω: «Αναζήτηση», όχι «Άκυρο»
-        }
-        val box = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            val pad = (20 * density).toInt()
-            setPadding(pad, (8 * density).toInt(), pad, 0)
-            addView(field)
-            addView(categoryButton, android.widget.LinearLayout.LayoutParams(
-                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
-                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = (8 * density).toInt() })
-        }
-        val builder = AlertDialog.Builder(this, R.style.Theme_TVmedia_Dialog)
-            .setTitle(R.string.library_search)
-            .setView(box)
-            .setPositiveButton(R.string.library_search, null)
-            .setNegativeButton(android.R.string.cancel, null)
-        if (libraryTab.isSearching) builder.setNeutralButton(R.string.library_search_clear) { _, _ -> applySearch("", "") }
-        val dialog = builder.create()
-        fun submit() {
-            val text = field.text.toString().trim()
-            if ((text.isNotEmpty() || genre.isNotEmpty()) && !applySearch(text, genre)) {
-                val what = listOf(text, genre).filter { it.isNotEmpty() }.joinToString(" · ")
-                Toast.makeText(this, getString(R.string.library_search_none, what), Toast.LENGTH_SHORT).show()
-                return
-            }
-            dialog.dismiss()
-            if (text.isEmpty() && genre.isEmpty()) applySearch("", "")
-        }
-        field.setOnEditorActionListener { _, _, _ -> submit(); true }
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { submit() }
-            field.requestFocus()
-        }
-        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
-        dialog.show()
     }
 
     private fun applySearch(text: String, genre: String): Boolean {
@@ -459,11 +419,13 @@ class MainActivity : Activity() {
             item.setOnClickListener { showCategory(name) }
             item.tag = name
             item.text = when (name) {
-                ChannelCatalog.FAVORITES -> getString(R.string.channels_favorites)
+                // Το «★» το δείχνει ήδη το εικονίδιο.
+                ChannelCatalog.FAVORITES -> getString(R.string.channels_favorites).removePrefix("★").trim()
                 ChannelCatalog.ALL -> getString(R.string.channels_all)
                 else -> name
             }
             item.isSelected = name == category
+            setCategoryIcon(item, CategoryIcons.forChannelCategory(name))
             item.setOnFocusChangeListener { _, hasFocus ->
                 if (!hasFocus) return@setOnFocusChangeListener
                 // Λίγο μετά, για να μην ξαναφτιάχνεται η λίστα σε κάθε κατηγορία που περνάς.
@@ -486,6 +448,27 @@ class MainActivity : Activity() {
             categoriesView.addView(item)
         }
         adapter.submit(catalog.inCategory(category))
+    }
+
+    /** Το εικονίδιο αριστερά από το κείμενο, λίγο πιο μεγάλο από τα γράμματα (όχι τα 24dp του αρχείου). */
+    private fun fitStartIcon(view: TextView) {
+        val icon = view.compoundDrawablesRelative[0] ?: return // κάτω μπάρα κινητού: εικονίδιο από πάνω
+        val size = (view.textSize * 1.2f).toInt()
+        icon.setBounds(0, 0, size, size)
+        view.setCompoundDrawablesRelative(icon, null, null, null)
+    }
+
+    /** Εικονίδιο αριστερά από το όνομα, στο χρώμα του κειμένου (λευκό με την εστίαση). */
+    private fun setCategoryIcon(item: TextView, icon: Int) {
+        @Suppress("DEPRECATION")
+        val drawable = resources.getDrawable(icon).mutate()
+        val size = (item.textSize * 1.15f).toInt()
+        drawable.setBounds(0, 0, size, size)
+        @Suppress("DEPRECATION")
+        drawable.setTintList(resources.getColorStateList(R.color.tab_text))
+        item.setCompoundDrawablesRelative(drawable, null, null, null)
+        item.compoundDrawablePadding = (item.textSize * 0.55f).toInt()
+        item.gravity = android.view.Gravity.CENTER_VERTICAL
     }
 
     private fun showCategory(name: String) {
@@ -780,6 +763,7 @@ class MainActivity : Activity() {
 
     companion object {
         const val EXTRA_TAB = "tab"
+        private const val REQUEST_SEARCH = 41
         private var overlayAsked = false
         const val TAB_HISTORY = "history"
         const val TAB_CHANNELS = "channels"

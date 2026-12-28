@@ -13,7 +13,6 @@ import android.widget.ImageView
 import android.widget.TextView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import java.text.Normalizer
 import java.util.Locale
 
 /**
@@ -39,7 +38,8 @@ class LibraryTab(private val activity: Activity, root: View) {
     /** Κινητό: όσα έχουν κατέβει (κεχριμπαρένιο σημάδι στην αφίσα). */
     private var downloaded: Set<String> = emptySet()
 
-    private class Row(val title: String, val posters: List<Poster>)
+    /** Μια σειρά αφισών: τίτλος, εικονίδιο (είδος/τύπος) και οι αφίσες. */
+    private class Row(val title: String, val posters: List<Poster>, val icon: Int)
 
     init {
         rows.layoutManager = LinearLayoutManager(activity)
@@ -54,6 +54,8 @@ class LibraryTab(private val activity: Activity, root: View) {
         }
         rows.itemAnimator = null
         pool.setMaxRecycledViews(0, 40)
+        // Η εστίαση έφυγε από τις σειρές (π.χ. στις καρτέλες): όλες ξανά ίδιες.
+        rows.viewTreeObserver.addOnGlobalFocusChangeListener { _, _ -> rows.post { highlightRows() } }
     }
 
     val isEmpty get() = LibraryStore.get(activity).items.isEmpty()
@@ -74,15 +76,6 @@ class LibraryTab(private val activity: Activity, root: View) {
     /** Το κείμενο του κουμπιού της αναζήτησης: «matrix · Δράση». */
     val searchLabel get() = listOf(query, genre).filter { it.isNotBlank() }.joinToString(" · ")
 
-    /** Όλα τα είδη του video club, όσα έχουν τα περισσότερα πρώτα. */
-    fun allGenres(): List<String> {
-        val catalog = LibraryStore.get(activity)
-        return (catalog.movies.flatMap { it.genres } + catalog.series.flatMap { it.genres })
-            .filter { it.isNotBlank() }.groupingBy { it }.eachCount()
-            .entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
-            .map { it.key }
-    }
-
     /**
      * Ψάχνει σε τίτλους ταινιών, σειρών και επεισοδίων, μόνο στην κατηγορία [category] αν δοθεί.
      * false αν δεν βρέθηκε τίποτα (μένει ό,τι ήταν).
@@ -101,49 +94,18 @@ class LibraryTab(private val activity: Activity, root: View) {
     }
 
     private fun searchRows(catalog: LibraryCatalog, q: String, g: String): List<Row> {
-        val words = normalize(q).split(' ').filter { it.isNotBlank() }
-        val latin = words.map { greeklish(it) }
-        fun matches(vararg texts: String): Boolean {
-            val hay = normalize(texts.joinToString(" "))
-            if (words.all { hay.contains(it) }) return true
-            // Το πληκτρολόγιο της TV είναι συχνά μόνο αγγλικό: το «alfa» βρίσκει το «Άλφα».
-            val hayLatin = greeklish(hay)
-            return latin.all { hayLatin.contains(it) }
-        }
-        fun inGenre(genres: List<String>) = g.isEmpty() || g in genres
-        val movies = catalog.movies.filter { inGenre(it.genres) && matches(it.title, it.year.takeIf { y -> y > 0 }?.toString() ?: "") }
-            .map { Poster.Movie(it) }
-        val series = catalog.series.filter { inGenre(it.genres) }
-        val shows = series.filter { matches(it.title) }.map { Poster.Show(it) }
-        // Επεισόδια μόνο όταν ταιριάζει ο τίτλος τους (όχι όλα τα επεισόδια μιας σειράς που βρέθηκε)·
-        // μόνο κατηγορία, χωρίς κείμενο: φτάνουν οι σειρές.
-        val episodes = if (words.isEmpty()) emptyList() else series.filter { !matches(it.title) }.flatMap { it.episodes }
-            .filter { matches(it.series, it.episodeTitle, it.code) }.map { Poster.Episode(it) }
+        val found = LibrarySearch.find(catalog, q, g)
         val list = mutableListOf<Row>()
         val head = listOfNotNull(q.takeIf { it.isNotEmpty() }?.let { activity.getString(R.string.library_search_results, it) },
             g.takeIf { it.isNotEmpty() }).joinToString(" · ")
-        if (movies.isNotEmpty()) list += Row("$head · " + activity.getString(R.string.library_movies), movies)
-        if (shows.isNotEmpty()) list += Row("$head · " + activity.getString(R.string.library_series), shows)
-        if (episodes.isNotEmpty()) list += Row("$head · " + activity.getString(R.string.library_episodes_row), episodes)
+        if (found.movies.isNotEmpty())
+            list += Row("$head · " + activity.getString(R.string.library_movies), found.movies.map { Poster.Movie(it) }, R.drawable.ic_cat_movies)
+        if (found.series.isNotEmpty())
+            list += Row("$head · " + activity.getString(R.string.library_series), found.series.map { Poster.Show(it) }, R.drawable.ic_cat_series)
+        if (found.episodes.isNotEmpty())
+            list += Row("$head · " + activity.getString(R.string.library_episodes_row), found.episodes.map { Poster.Episode(it) }, R.drawable.ic_cat_series)
         return list
     }
-
-    /** Ελληνικά και greeklish στην ίδια μορφή (θ/th, ξ/ks/x, η/i, ω/o, β/v/b, ου/ou …). */
-    private fun greeklish(text: String): String {
-        val out = StringBuilder()
-        for (c in text) out.append(GREEK[c] ?: c.toString())
-        return out.toString()
-            .replace("th", "8").replace("ks", "3").replace("ps", "4").replace("ch", "x")
-            .replace("ou", "oi").replace('b', 'v').replace('y', 'i').replace('w', 'o')
-            .replace('u', 'i').replace('h', 'i').replace('j', 'g').replace('c', 'k')
-    }
-
-    /** Πεζά, χωρίς τόνους: το «αλφα» βρίσκει το «Άλφα». */
-    private fun normalize(text: String): String =
-        Normalizer.normalize(text.lowercase(Locale.ROOT), Normalizer.Form.NFD)
-            .replace(Regex("\\p{Mn}+"), "")
-            .replace('ς', 'σ')
-            .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
 
     fun render() {
         val catalog = LibraryStore.get(activity)
@@ -173,12 +135,12 @@ class LibraryTab(private val activity: Activity, root: View) {
         val resume = history.filter { it.resumePositionMs() > 0 }.mapNotNull { entry ->
             catalog.byUrl(entry.url)?.let { if (it.isEpisode) Poster.Episode(it) else Poster.Movie(it) }
         }
-        if (resume.isNotEmpty()) list += Row(activity.getString(R.string.home_title), resume)
+        if (resume.isNotEmpty()) list += Row(activity.getString(R.string.home_title), resume, R.drawable.ic_cat_continue)
         val recent = catalog.recentlyAdded()
-        if (recent.size >= 4) list += Row(activity.getString(R.string.library_recent), recent)
-        if (catalog.movies.isNotEmpty()) list += Row(activity.getString(R.string.library_movies), catalog.movies.map { Poster.Movie(it) })
-        if (catalog.series.isNotEmpty()) list += Row(activity.getString(R.string.library_series), catalog.series.map { Poster.Show(it) })
-        catalog.genres().forEach { (genre, posters) -> list += Row(genre, posters) }
+        if (recent.size >= 4) list += Row(activity.getString(R.string.library_recent), recent, R.drawable.ic_cat_recent)
+        if (catalog.movies.isNotEmpty()) list += Row(activity.getString(R.string.library_movies), catalog.movies.map { Poster.Movie(it) }, R.drawable.ic_cat_movies)
+        if (catalog.series.isNotEmpty()) list += Row(activity.getString(R.string.library_series), catalog.series.map { Poster.Show(it) }, R.drawable.ic_cat_series)
+        catalog.genres().forEach { (genre, posters) -> list += Row(genre, posters, CategoryIcons.forGenre(genre)) }
         rowsAdapter.submit(list)
         if (focusRow >= list.size) {
             focusRow = 0
@@ -206,6 +168,13 @@ class LibraryTab(private val activity: Activity, root: View) {
     }
 
     fun hasFocus() = rows.hasFocus()
+
+    private fun highlightRows() {
+        for (i in 0 until rows.childCount) {
+            val holder = rows.getChildViewHolder(rows.getChildAt(i)) as? RowsAdapter.Holder ?: continue
+            holder.highlight(holder.bindingAdapterPosition)
+        }
+    }
 
     // ---------- στοιχεία πάνω ----------
 
@@ -322,6 +291,8 @@ class LibraryTab(private val activity: Activity, root: View) {
 
         inner class Holder(view: View) : RecyclerView.ViewHolder(view) {
             private val title: TextView = view.findViewById(R.id.row_title)
+            private val icon: ImageView = view.findViewById(R.id.row_icon)
+            private val count: TextView = view.findViewById(R.id.row_count)
             val list: RecyclerView = view.findViewById(R.id.row_list)
             private val posters = PostersAdapter()
 
@@ -334,7 +305,31 @@ class LibraryTab(private val activity: Activity, root: View) {
 
             fun bind(row: Row, position: Int) {
                 title.text = row.title
+                count.text = row.posters.size.toString()
+                icon.setImageResource(row.icon)
                 posters.submit(row.posters, position)
+                highlight(position)
+            }
+
+            /**
+             * TV: η σειρά με την εστίαση φωτίζεται (λευκός τίτλος, γαλάζιο εικονίδιο), οι άλλες
+             * σβήνουν λίγο, για να ξέρεις πού είσαι με το τηλεχειριστήριο. Κινητό: όλες ίδιες.
+             */
+            fun highlight(position: Int) {
+                val state = if (Device.isTouch(activity) || !rows.hasFocus()) 0
+                    else if (position == focusRow) 1 else -1
+                val res = activity.resources
+                @Suppress("DEPRECATION")
+                val iconColor = res.getColor(if (state == -1) R.color.text_muted else R.color.accent_light)
+                @Suppress("DEPRECATION")
+                title.setTextColor(when (state) {
+                    1 -> 0xFFFFFFFF.toInt()
+                    -1 -> res.getColor(R.color.text_muted)
+                    else -> res.getColor(R.color.text)
+                })
+                icon.setColorFilter(iconColor, android.graphics.PorterDuff.Mode.SRC_IN)
+                icon.alpha = if (state == -1) 0.6f else 1f
+                count.alpha = if (state == -1) 0.6f else 1f
             }
         }
     }
@@ -384,6 +379,7 @@ class LibraryTab(private val activity: Activity, root: View) {
                         val row = owner?.rowIndex ?: return@setOnFocusChangeListener
                         focusRow = row
                         focusColumn = bindingAdapterPosition
+                        highlightRows()
                         // Η σειρά με την εστίαση ανεβαίνει ολόκληρη στην κορυφή της λίστας.
                         rows.findViewHolderForAdapterPosition(row)?.itemView?.let { rowView ->
                             if (rowView.top != 0) rows.smoothScrollBy(0, rowView.top)
@@ -448,10 +444,5 @@ class LibraryTab(private val activity: Activity, root: View) {
     companion object {
         private var focusRow = 0
         private var focusColumn = 0
-        private val GREEK = mapOf(
-            'α' to "a", 'β' to "v", 'γ' to "g", 'δ' to "d", 'ε' to "e", 'ζ' to "z", 'η' to "i", 'θ' to "8",
-            'ι' to "i", 'κ' to "k", 'λ' to "l", 'μ' to "m", 'ν' to "n", 'ξ' to "3", 'ο' to "o", 'π' to "p",
-            'ρ' to "r", 'σ' to "s", 'τ' to "t", 'υ' to "i", 'φ' to "f", 'χ' to "x", 'ψ' to "4", 'ω' to "o",
-        )
     }
 }

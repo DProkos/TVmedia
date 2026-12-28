@@ -5,7 +5,7 @@ Unicode true
 !include "MUI2.nsh"
 
 !define APP_NAME "TVmedia"
-!define APP_VERSION "1.8.5"
+!define APP_VERSION "1.8.6"
 !define APP_PUBLISHER "Dionysis Prokos"
 !define APP_EXE "TVmedia.exe"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"

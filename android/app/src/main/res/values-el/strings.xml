@@ -48,11 +48,32 @@
     <string name="tab_library">Video club</string>
     <string name="library_search">Αναζήτηση</string>
     <string name="library_search_hint">Ταινία, σειρά ή επεισόδιο</string>
-    <string name="library_search_clear">Όλα</string>
-    <string name="library_search_none">Δεν βρέθηκε τίποτα για «%1$s»</string>
     <string name="library_search_results">Αποτελέσματα για «%1$s»</string>
-    <string name="library_category">Κατηγορία: %1$s</string>
-    <string name="library_category_all">Όλες οι κατηγορίες</string>
+    <string name="library_search_title">Αναζήτηση στο video club</string>
+    <string name="library_search_hint_tv">Πάτα OK για να γράψεις τίτλο</string>
+    <string name="library_category_everything">Όλες</string>
+    <string name="library_search_reset">Καθαρισμός</string>
+    <string name="library_search_zero">Δεν ταιριάζει τίποτα</string>
+    <string name="library_search_zero_hint">Δοκίμασε λιγότερα γράμματα ή έλεγξε την ορθογραφία.</string>
+    <string name="library_search_zero_hint_genre">Δοκίμασε άλλη κατηγορία ή λιγότερα γράμματα.</string>
+    <string name="library_show_everything">Δείξε όλο το video club</string>
+    <string name="library_and">" και "</string>
+    <plurals name="library_show_n">
+        <item quantity="one">Δείξε το</item>
+        <item quantity="other">Δείξε τα %d</item>
+    </plurals>
+    <plurals name="library_count_movies">
+        <item quantity="one">%d ταινία</item>
+        <item quantity="other">%d ταινίες</item>
+    </plurals>
+    <plurals name="library_count_series">
+        <item quantity="one">%d σειρά</item>
+        <item quantity="other">%d σειρές</item>
+    </plurals>
+    <plurals name="library_count_episodes">
+        <item quantity="one">%d επεισόδιο</item>
+        <item quantity="other">%d επεισόδια</item>
+    </plurals>
     <string name="library_category_title">Κατηγορία</string>
     <string name="library_episodes_row">Επεισόδια</string>
     <string name="library_recent">Πρόσφατα</string>
